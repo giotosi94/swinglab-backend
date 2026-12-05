@@ -5,24 +5,65 @@ from app.db.mongodb import get_db
 from app.services.stock_names import get_stock_name
 
 
+TELEGRAM_MAX_LEN = 4000  # margin under 4096 hard limit
+
+
+def _split_message(message: str, max_len: int = TELEGRAM_MAX_LEN):
+    """Split long text into Telegram-safe chunks without cutting mid-line when possible."""
+    if not message:
+        return []
+    if len(message) <= max_len:
+        return [message]
+
+    chunks = []
+    remaining = message
+    while remaining:
+        if len(remaining) <= max_len:
+            chunks.append(remaining)
+            break
+        # prefer split on newline, then space
+        cut = remaining.rfind("\n", 0, max_len)
+        if cut < max_len // 3:
+            cut = remaining.rfind(" ", 0, max_len)
+        if cut < max_len // 3:
+            cut = max_len
+        chunks.append(remaining[:cut].rstrip())
+        remaining = remaining[cut:].lstrip()
+    return chunks
+
+
 async def send_telegram(message):
     if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
         print("Telegram not configured")
         return False
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": settings.TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
-    }
+    chunks = _split_message(message or "")
+    if not chunks:
+        return False
+
+    all_ok = True
     try:
-        async with httpx.AsyncClient() as client:
-            r = await client.post(url, json=payload)
-            if r.status_code == 200:
-                return True
-            else:
-                print(f"Telegram error: {r.status_code} - {r.text[:100]}")
-                return False
+        async with httpx.AsyncClient(timeout=20) as client:
+            for i, chunk in enumerate(chunks):
+                payload = {
+                    "chat_id": settings.TELEGRAM_CHAT_ID,
+                    "text": chunk,
+                    "parse_mode": "HTML",
+                }
+                r = await client.post(url, json=payload)
+                if r.status_code != 200:
+                    # retry without parse_mode if HTML fails
+                    print(f"Telegram error: {r.status_code} - {r.text[:120]}")
+                    payload.pop("parse_mode", None)
+                    r2 = await client.post(url, json=payload)
+                    if r2.status_code != 200:
+                        print(f"Telegram retry error: {r2.status_code} - {r2.text[:120]}")
+                        all_ok = False
+                if i < len(chunks) - 1:
+                    # small gap between parts
+                    import asyncio
+                    await asyncio.sleep(0.35)
+        return all_ok
     except Exception as e:
         print(f"Telegram error: {e}")
         return False
