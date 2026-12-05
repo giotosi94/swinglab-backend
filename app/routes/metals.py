@@ -1,14 +1,17 @@
 """
 Metals (GLD / SLV) helpers.
 
-Seed via existing search_and_analyze_stock so we do not need to rewrite
-the full stocks universe refresh. RiskManager enforces max_metals_pct=10.
+- GET  /api/metals/status  — sleeve + positions
+- GET  /api/metals/seed    — open in browser to refresh GLD/SLV
+- POST /api/metals/seed    — same, for scripts/cron
+
+Automatic refresh also runs at the end of every stocks pipeline.
 """
 from fastapi import APIRouter
 from datetime import datetime
 
 from app.services.commodity_universe import METALS_TICKERS, METALS_META, SECTOR_CODE
-from app.services.stock_search import search_and_analyze_stock
+from app.services.metals_refresh import refresh_metals
 from app.db.mongodb import get_db
 from app.services.alpaca_trader import get_positions, get_account
 
@@ -58,44 +61,22 @@ async def metals_status():
     }
 
 
-@router.post("/seed")
-async def seed_metals():
-    """
-    Fetch + analyze GLD and SLV into assets with sector_code=METALS.
-    Safe to re-run; uses the same path as stock search.
-    """
-    db = get_db()
-    results = {}
-    for ticker in METALS_TICKERS:
-        try:
-            doc = await search_and_analyze_stock(ticker)
-            if not doc or doc.get("error"):
-                results[ticker] = {"status": "error", "detail": doc}
-                continue
-            # Force metals sector tag
-            await db.assets.update_one(
-                {"ticker": ticker},
-                {"$set": {
-                    "sector_code": SECTOR_CODE,
-                    "name": METALS_META.get(ticker, {}).get("name", ticker),
-                    "asset_class": "commodity_etf",
-                    "metal": METALS_META.get(ticker, {}).get("metal"),
-                    "updated_at": datetime.utcnow(),
-                }},
-                upsert=False,
-            )
-            results[ticker] = {
-                "status": "ok",
-                "price": doc.get("price"),
-                "setup_score": doc.get("setup_score"),
-                "sector_code": SECTOR_CODE,
-            }
-        except Exception as e:
-            results[ticker] = {"status": "error", "error": str(e)}
-
+async def _seed_response():
+    results = await refresh_metals()
     return {
         "message": "Metals seed completed",
         "results": results,
-        "note": "RiskManager enforces max 10% equity on GLD+SLV combined",
+        "note": "RiskManager enforces max 10% equity on GLD+SLV combined. Auto-refresh runs with stocks pipeline.",
         "seeded_at": datetime.utcnow().isoformat(),
     }
+
+
+@router.get("/seed")
+async def seed_metals_get():
+    """Apri questo link nel browser per aggiornare GLD/SLV."""
+    return await _seed_response()
+
+
+@router.post("/seed")
+async def seed_metals_post():
+    return await _seed_response()
