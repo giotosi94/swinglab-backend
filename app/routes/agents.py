@@ -51,7 +51,6 @@ async def get_brain():
 @router.post("/professional-report")
 async def professional_report(force: bool = False):
     from app.services.professional_report import generate_and_save_if_needed
-    orch = _get_orch()
     try:
         market = await brain.get_market() or {}
         ctx = {
@@ -203,7 +202,7 @@ async def apm_learn():
 async def apm_force_run():
     orch = _get_orch()
     try:
-        from app.services.alpaca_client import get_positions
+        from app.services.alpaca_trader import get_positions
         positions = await get_positions() or []
         market = await brain.get_market() or {}
         result = await orch.apm.analyze({
