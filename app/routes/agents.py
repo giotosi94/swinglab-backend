@@ -147,18 +147,24 @@ async def learn_all(force: bool = False):
 
 @router.post("/professional-report")
 async def generate_desk_brief():
+    """
+    Genera (o fallback) desk brief, salva e invia su Telegram.
+    Non restituisce piu' 'LLM non disponibile' a vuoto: usa template strutturato.
+    """
     try:
         from app.services.professional_report import (
             build_context_from_brain,
             generate_professional_report,
             save_professional_report,
+            send_desk_brief_telegram,
+            context_fingerprint,
         )
         ctx = await build_context_from_brain()
-        text = generate_professional_report(ctx)
+        text, source = generate_professional_report(ctx, allow_fallback=True)
         if not text:
             return {
                 "status": "skipped",
-                "message": "LLM non disponibile o risposta vuota",
+                "message": "Impossibile generare brief (nessun contesto)",
                 "context_preview": {
                     "regime": ctx.get("regime"),
                     "focus": ctx.get("focus_sectors"),
@@ -167,11 +173,15 @@ async def generate_desk_brief():
             }
         await save_professional_report(text, meta={
             "regime": ctx.get("regime"),
-            "source": "on_demand",
+            "source": source or "on_demand",
+            "fingerprint": context_fingerprint(ctx),
         })
+        tg_ok = await send_desk_brief_telegram(text, source=source or "fallback")
         return {
             "status": "ok",
             "professional_report": text,
+            "source": source,
+            "telegram_sent": bool(tg_ok),
             "generated_at": datetime.utcnow().isoformat(),
         }
     except Exception as e:
