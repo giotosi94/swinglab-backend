@@ -54,6 +54,13 @@ async def _positions_tick_loop():
 async def lifespan(app: FastAPI):
     global _scheduler_task
     await connect_db()
+    # Auto-refresh GLD/SLV after every stocks pipeline run
+    try:
+        from app.services.metals_refresh import install_metals_auto_refresh
+        install_metals_auto_refresh()
+        print("[METALS] auto-refresh hooked into stocks pipeline")
+    except Exception as e:
+        print(f"[METALS] auto-refresh hook failed: {e}")
     enabled = bool(getattr(app_settings, "INTERNAL_SCHEDULER", False))
     # also allow plain env string "1"/"true"
     env_flag = os.getenv("INTERNAL_SCHEDULER", "").strip().lower()
