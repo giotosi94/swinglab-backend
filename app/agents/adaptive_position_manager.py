@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
-from app.services.alpaca_client import close_position, get_positions
+from app.services.alpaca_trader import close_position, get_positions
 from app.services.telegram_bot import send_telegram
 
 
@@ -144,7 +144,6 @@ class AdaptivePositionManager(BaseAgent):
 
         db = get_db()
 
-        # Persist each decision for the APM timeline UI (flat schema)
         try:
             col = db["agent_decisions_adaptive_position_manager"]
             docs = []
