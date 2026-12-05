@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = ""
     CEREBRAS_MODEL: str = ""
 
+    # Internal 23/5 positions tick (always-on Render)
+    INTERNAL_SCHEDULER: bool = False
+    POSITIONS_TICK_MINUTES: int = 15
+
     class Config:
         env_file = ".env"
 
