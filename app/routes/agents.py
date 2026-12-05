@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from app.agents.orchestrator import Orchestrator
 from app.agents.shared_brain import brain
 from datetime import datetime, timedelta
@@ -12,6 +12,14 @@ def _get_orch():
     if _orch is None:
         _orch = Orchestrator()
     return _orch
+
+
+def _get_agent(agent_name: str):
+    orch = _get_orch()
+    agent = orch.agents.get(agent_name)
+    if agent is None and agent_name == "adaptive_position_manager":
+        agent = orch.apm
+    return agent
 
 
 @router.get("/status")
@@ -70,6 +78,68 @@ async def professional_report(force: bool = False):
     except Exception as e:
         return {"status": "error", "error": str(e)}
 
+
+# ── Agent params (needed by TradingChannels for Max / Trend toggles) ──
+
+@router.get("/{agent_name}/params")
+async def agent_params(agent_name: str):
+    agent = _get_agent(agent_name)
+    if agent is None:
+        return {"error": f"Unknown agent {agent_name}", "params": {}}
+    try:
+        params = await agent.get_params()
+        return {"agent": agent_name, "params": params}
+    except Exception as e:
+        return {"error": str(e), "params": {}}
+
+
+@router.post("/{agent_name}/set-param")
+async def agent_set_param(agent_name: str, key: str = Query(...), value: str = Query(...)):
+    agent = _get_agent(agent_name)
+    if agent is None:
+        return {"error": f"Unknown agent {agent_name}"}
+    try:
+        # coerce common types
+        coerced = value
+        if value.lower() in ("true", "1", "yes", "on"):
+            coerced = True
+        elif value.lower() in ("false", "0", "no", "off"):
+            coerced = False
+        else:
+            try:
+                if "." in value:
+                    coerced = float(value)
+                else:
+                    coerced = int(value)
+            except ValueError:
+                pass
+
+        current = await agent.get_params()
+        current[key] = coerced
+        version = await agent.save_params(current, reason=f"manual_set_{key}")
+        return {
+            "status": "ok",
+            "agent": agent_name,
+            "key": key,
+            "value": coerced,
+            "param_version": version,
+        }
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+
+@router.get("/{agent_name}/decisions")
+async def agent_decisions(agent_name: str, limit: int = 20):
+    agent = _get_agent(agent_name)
+    if agent is None:
+        return {"error": f"Unknown agent {agent_name}", "decisions": []}
+    if not hasattr(agent, "get_recent_decisions"):
+        return {"agent": agent_name, "decisions": []}
+    decisions = await agent.get_recent_decisions(limit=limit)
+    return {"agent": agent_name, "decisions": decisions}
+
+
+# ── APM ──
 
 def _normalize_apm_decision(d: dict) -> dict:
     data = d.get("data") if isinstance(d.get("data"), dict) else {}
