@@ -7,11 +7,11 @@ portfolio manager would write the daily desk brief.
 Called at the end of every pipeline run (Orchestrator) or on-demand
 via POST /api/agents/professional-report.
 
-Token policy:
-- Target ~160-220 parole (chiude sempre la frase)
-- max_tokens 700 (margine, non obiettivo)
-- Prompt utente compatto: niente copie lunghe di macro/risk LLM
-- Rigenera solo se contesto cambiato o report piu' vecchio di N ore
+v1.1:
+- Retry if output truncated (higher max_tokens)
+- Soft-close near-complete text instead of discard
+- Structured fallback template when all LLMs fail (never empty UI)
+- Optional Telegram delivery with split
 """
 
 from datetime import datetime
@@ -114,30 +114,141 @@ def _looks_truncated(text):
     return True
 
 
-def generate_professional_report(context):
-    """Genera il report. Ritorna None se LLM non disponibile o output inutile."""
-    if not llm_available():
-        print("  professional_report: llm_available() = False")
-        return None
+def _soft_close(text):
+    """Se il testo e' quasi completo ma tagliato a meta' frase, chiudi pulito."""
+    t = (text or "").strip()
+    if not t:
+        return t
+    if not _looks_truncated(t):
+        return t
+    # taglia all'ultimo punto forte se esiste
+    for sep in (". ", "! ", "? "):
+        idx = t.rfind(sep)
+        if idx >= 80:
+            return t[: idx + 1].strip()
+    # altrimenti aggiungi chiusura neutra
+    if t[-1] in ",;:-":
+        t = t[:-1]
+    return t.rstrip() + "."
 
-    user_prompt = build_user_prompt(context)
-    text = llm_ask(
-        system_prompt=SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        max_tokens=700,
-        temperature=0.3,
-        agent_name=None,
+
+def _stance_from_context(context):
+    regime = str(context.get("regime") or "NEUTRAL").upper()
+    try:
+        exposure = float(context.get("exposure_multiplier") or 0.5)
+    except Exception:
+        exposure = 0.5
+    if regime in ("CRASH", "BEAR") or exposure < 0.35:
+        return "difensiva"
+    if regime == "BULL" and exposure >= 0.7:
+        return "aggressiva"
+    return "neutrale"
+
+
+def build_fallback_report(context):
+    """
+    Brief strutturato senza LLM. Mai lasciare la UI vuota.
+    Tono da desk: corto, operativo, italiano.
+    """
+    regime = _safe(context.get("regime"), "NEUTRAL")
+    detail = _safe(context.get("regime_detail"), regime)
+    conf = context.get("confidence", 0)
+    try:
+        exposure_pct = round(float(context.get("exposure_multiplier") or 0) * 100)
+    except Exception:
+        exposure_pct = 50
+    breadth = context.get("breadth_pct", 0)
+    vol = _safe(context.get("volatility"), "N/D")
+    leadership = _safe(context.get("leadership"))
+    rotation = _safe(context.get("rotation"))
+    focus = context.get("focus_sectors") or []
+    avoid = context.get("avoid_sectors") or []
+    top_picks = context.get("top_picks") or []
+    sells = context.get("sells") or []
+    approved = context.get("approved_count", 0)
+    rejected = context.get("rejected_count", 0)
+    executed_buys = context.get("executed_buys", 0)
+    executed_sells = context.get("executed_sells", 0)
+    stance = _stance_from_context(context)
+
+    parts = []
+    parts.append(
+        "Regime %s/%s (confidenza %s%%) con esposizione operativa intorno al %s%%. "
+        "Breadth a %s%% e volatilita' %s."
+        % (regime, detail, conf, exposure_pct, breadth, vol)
     )
-    if not text or len(text.strip()) < 80:
-        print("  professional_report: llm_ask returned empty/short")
-        return None
+    parts.append(
+        "Leadership %s e rotazione %s definiscono il bias di settore."
+        % (leadership, rotation)
+    )
+    if focus:
+        parts.append("Settori in focus: %s." % ", ".join(focus[:5]))
+    if avoid:
+        parts.append("Settori da evitare o sottopesare: %s." % ", ".join(avoid[:5]))
+    if top_picks:
+        parts.append("Top picks attuali: %s." % ", ".join(top_picks[:5]))
+    if sells:
+        parts.append("Segnali di uscita: %s." % ", ".join(sells[:4]))
+    parts.append(
+        "Flusso risk di oggi: %s approvati, %s respinti, esecuzioni BUY %s / SELL %s."
+        % (approved, rejected, executed_buys, executed_sells)
+    )
+    parts.append(
+        "Stance complessiva %s: prioritizzare disciplina su sizing e stop, "
+        "monitorare tenuta di leadership e breadth prima di aumentare esposizione."
+        % stance
+    )
+    return " ".join(parts)
 
-    text = text.strip()
-    if _looks_truncated(text):
-        print("  professional_report: output truncated, discarded")
-        return None
 
-    return text
+def generate_professional_report(context, allow_fallback=True):
+    """
+    Genera il report.
+    - Prova LLM (con retry se troncato)
+    - Soft-close se quasi completo
+    - Fallback strutturato se LLM assente/vuoto (se allow_fallback)
+    Ritorna (text, source) dove source in {llm, fallback, None}.
+    """
+    user_prompt = build_user_prompt(context)
+    text = None
+
+    if llm_available():
+        # tentativo 1
+        text = llm_ask(
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            max_tokens=700,
+            temperature=0.3,
+            agent_name=None,
+        )
+        if text and _looks_truncated(text.strip()):
+            print("  professional_report: truncated, retry with more tokens")
+            text2 = llm_ask(
+                system_prompt=SYSTEM_PROMPT + "\nChiudi SEMPRE con una frase completa.",
+                user_prompt=user_prompt,
+                max_tokens=900,
+                temperature=0.25,
+                agent_name=None,
+            )
+            if text2 and len(text2.strip()) >= len(text.strip()):
+                text = text2
+
+        if text and len(text.strip()) >= 80:
+            text = _soft_close(text)
+            if len(text) >= 80:
+                return text, "llm"
+            print("  professional_report: still too short after soft-close")
+        else:
+            print("  professional_report: llm_ask returned empty/short")
+    else:
+        print("  professional_report: llm_available() = False")
+
+    if allow_fallback:
+        fb = build_fallback_report(context)
+        print("  professional_report: using structured fallback")
+        return fb, "fallback"
+
+    return None, None
 
 
 async def should_regenerate_report(context):
@@ -147,7 +258,7 @@ async def should_regenerate_report(context):
     db = get_db()
     doc = await db.market_context.find_one({"_id": "latest"}) or {}
     existing = (doc.get("professional_report") or "").strip()
-    if not existing or _looks_truncated(existing):
+    if not existing or len(existing) < 80:
         return True, "missing_or_truncated"
 
     ts_raw = doc.get("professional_report_at")
@@ -199,8 +310,32 @@ async def save_professional_report(report_text, meta=None):
         print("  professional_report market_context write error: %s" % e)
 
 
-async def generate_and_save_if_needed(context, force=False):
-    """Genera solo se serve. Ritorna dict {status, text?, reason}."""
+async def send_desk_brief_telegram(report_text, source="llm"):
+    """Invia il desk brief su Telegram (con split automatico)."""
+    try:
+        from app.services.telegram_bot import send_telegram
+
+        tag = "LLM" if source == "llm" else "template"
+        header = "<b>📋 Desk Brief</b> <i>(%s)</i>\n\n" % tag
+        footer = "\n\n<i>%s UTC</i>" % datetime.utcnow().strftime("%Y-%m-%d %H:%M")
+        # escape minimo per HTML: il brief e' plain text
+        body = (
+            (report_text or "")
+            .replace("&", "&")
+            .replace("<", "<")
+            .replace(">", ">")
+        )
+        msg = header + body + footer
+        ok = await send_telegram(msg)
+        print("  📱 Desk brief telegram: %s" % ("ok" if ok else "failed"))
+        return ok
+    except Exception as e:
+        print("  desk brief telegram error: %s" % e)
+        return False
+
+
+async def generate_and_save_if_needed(context, force=False, send_telegram=True):
+    """Genera solo se serve. Ritorna dict {status, text?, reason, source?}."""
     fp = context_fingerprint(context)
 
     if not force:
@@ -211,7 +346,7 @@ async def generate_and_save_if_needed(context, force=False):
     else:
         reason = "force"
 
-    text = generate_professional_report(context)
+    text, source = generate_professional_report(context, allow_fallback=True)
     if not text:
         return {"status": "skipped", "reason": reason}
 
@@ -219,10 +354,14 @@ async def generate_and_save_if_needed(context, force=False):
         "regime": context.get("regime"),
         "exposure": context.get("exposure_multiplier"),
         "fingerprint": fp,
-        "source": "pipeline" if not force else "force",
+        "source": source or ("pipeline" if not force else "force"),
     })
-    print("  Professional report generated (%s)" % reason)
-    return {"status": "generated", "reason": reason, "text": text}
+    print("  Professional report generated (%s, source=%s)" % (reason, source))
+
+    if send_telegram:
+        await send_desk_brief_telegram(text, source=source or "fallback")
+
+    return {"status": "generated", "reason": reason, "text": text, "source": source}
 
 
 async def build_context_from_brain():
