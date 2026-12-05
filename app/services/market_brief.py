@@ -90,7 +90,6 @@ async def build_market_snapshot() -> dict:
     db = get_db()
     market = await brain.get_market() or {}
 
-    # Indices + Mag7 from assets (change_pct / price)
     wanted = list(set(INDICES + MAG7))
     docs = await db.assets.find(
         {"ticker": {"$in": wanted}},
@@ -110,13 +109,11 @@ async def build_market_snapshot() -> dict:
             })
         return out
 
-    # Sectors
     sector_docs = await db.sectors.find(
         {"code": {"$in": SECTOR_CODES}}
     ).to_list(20)
     sector_by_code = {d.get("code"): d for d in sector_docs}
 
-    # Prefer change from assets of the ETF if present
     etf_docs = await db.assets.find(
         {"ticker": {"$in": SECTOR_CODES}},
         {"ticker": 1, "change_pct": 1, "price": 1},
@@ -255,12 +252,15 @@ async def save_market_brief(text: str, snapshot: dict, source: str):
 
 
 def generate_market_brief_text(snapshot: dict) -> tuple:
-    """Returns (text, source)."""
+    """Returns (text, source). llm_ask(system, user, max_tokens)."""
     prompt = build_prompt(snapshot)
     if llm_available():
-        text = llm_ask(prompt, system=SYSTEM_PROMPT, max_tokens=700)
-        if text and len(text.strip()) >= 80:
-            return text.strip(), "llm"
+        try:
+            text = llm_ask(SYSTEM_PROMPT, prompt, max_tokens=700)
+            if text and len(text.strip()) >= 80:
+                return text.strip(), "llm"
+        except Exception as e:
+            print(f"  market_brief LLM error: {e}")
     return build_fallback(snapshot), "fallback"
 
 
