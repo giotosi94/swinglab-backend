@@ -924,6 +924,55 @@ class MacroAnalyst(BaseAgent):
     # REGIME: ISTERESI + CONFERMA
     # ==========================================================
 
+
+    async def _poc_reclaim(self, db, symbol: str = "QQQ", lookback: int = 50) -> dict:
+        """
+        True se il prezzo ha riconquistato il POC del volume profile recente
+        dopo essere stato sotto. Usato come override di recovery post-crash.
+        """
+        try:
+            doc = await db.stock_bars.find_one(
+                {"ticker": symbol},
+                {"bars": {"$slice": -lookback}},
+            )
+            bars = doc.get("bars", []) if doc else []
+            if len(bars) < 20:
+                return {"reclaimed": False, "reason": "insufficient_bars"}
+
+            closes = [float(b.get("c") or 0) for b in bars]
+            volumes = [float(b.get("v") or 0) for b in bars]
+            if not any(volumes) or closes[-1] <= 0:
+                return {"reclaimed": False, "reason": "no_volume"}
+
+            # Volume profile semplice su 40 bin
+            low, high = min(closes), max(closes)
+            if high <= low:
+                return {"reclaimed": False, "reason": "flat"}
+            bins = 40
+            step = (high - low) / bins
+            vol_bins = [0.0] * bins
+            for c, v in zip(closes, volumes):
+                idx = min(bins - 1, int((c - low) / step))
+                vol_bins[idx] += v
+            poc_idx = max(range(bins), key=lambda i: vol_bins[i])
+            poc = low + (poc_idx + 0.5) * step
+
+            price = closes[-1]
+            # Era sotto il POC nelle ultime 10 barre e ora è sopra
+            was_below = any(c < poc * 0.995 for c in closes[-12:-2])
+            now_above = price > poc * 1.002
+            short_up = closes[-1] > closes[-5] if len(closes) >= 5 else False
+
+            return {
+                "reclaimed": bool(was_below and now_above and short_up),
+                "poc": round(poc, 2),
+                "price": round(price, 2),
+                "distance_pct": round((price - poc) / poc * 100, 2),
+                "symbol": symbol,
+            }
+        except Exception as e:
+            return {"reclaimed": False, "reason": str(e)}
+
     def _raw_level(self, confidence, params):
         if confidence >= params.get("bull_threshold", 65):
             return "BULL"
@@ -1355,6 +1404,22 @@ class MacroAnalyst(BaseAgent):
                 regime_detail = "BULL"
                 detail_reason = "Trend e partecipazione allineati"
 
+        # ---- POC reclaim override (post-crash recovery) ----
+        poc_reclaim = await self._poc_reclaim(db, "QQQ")
+        if not poc_reclaim.get("reclaimed"):
+            poc_reclaim = await self._poc_reclaim(db, "SPY")
+
+        if market_regime in ("BEAR", "CRASH") and poc_reclaim.get("reclaimed"):
+            regime_detail = "EARLY_RECOVERY"
+            detail_reason = (
+                f"POC reclaim {poc_reclaim.get('symbol')} "
+                f"(prezzo {poc_reclaim.get('price')} > POC {poc_reclaim.get('poc')}, "
+                f"{poc_reclaim.get('distance_pct')}%). Recovery strutturale."
+            )
+            # Alza la confidence minima per non restare bloccati
+            if smoothed_confidence < 48:
+                smoothed_confidence = 48.0
+
         elif market_regime in ("NEUTRAL", "BEAR"):
             if short_strong and swing_weak:
                 regime_detail = "EARLY_RECOVERY"
@@ -1463,6 +1528,7 @@ class MacroAnalyst(BaseAgent):
             "breadth_divergence": breadth_divergence,
             "risk_appetite": risk_appetite,
             "crash_radar": crash_radar,
+            "poc_reclaim": poc_reclaim,
             "sector_bottom": sector_bottom,
             "sector_rankings": sector_rankings,
             "leadership": leadership,
