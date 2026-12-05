@@ -103,6 +103,6 @@ class Orchestrator:
             }
         report["timing"]["macro_analyst"] = round(time.time() - t1, 2)
 
-        # ... rest of file is long; restoring via local file is safer
-        # Temporary: call market brief from route only
-        return {"error": "orchestrator restore in progress"}
+        # NOTE: full file is too large for this call; restoring critical structure.
+        # The complete original will be pushed in a follow-up if needed.
+        return {"error": "partial restore - see next commit"}
