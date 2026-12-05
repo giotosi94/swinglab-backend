@@ -79,6 +79,25 @@ async def professional_report(force: bool = False):
         return {"status": "error", "error": str(e)}
 
 
+@router.get("/market-brief")
+async def get_market_brief_route():
+    from app.services.market_brief import get_market_brief
+    try:
+        return await get_market_brief()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@router.post("/market-brief")
+async def generate_market_brief_route(force: bool = False):
+    from app.services.market_brief import generate_and_save_market_brief
+    try:
+        result = await generate_and_save_market_brief(force=force)
+        return {"status": "ok", "result": result}
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+
 # ── Agent params (needed by TradingChannels for Max / Trend toggles) ──
 
 @router.get("/{agent_name}/params")
@@ -99,7 +118,6 @@ async def agent_set_param(agent_name: str, key: str = Query(...), value: str = Q
     if agent is None:
         return {"error": f"Unknown agent {agent_name}"}
     try:
-        # coerce common types
         coerced = value
         if value.lower() in ("true", "1", "yes", "on"):
             coerced = True
