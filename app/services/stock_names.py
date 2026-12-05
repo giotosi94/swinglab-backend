@@ -84,6 +84,8 @@ STOCK_NAMES = {
     "XLE": "Energy ETF", "XLU": "Utilities ETF", "XLB": "Materials ETF",
     "XLRE": "Real Estate ETF", "XLC": "Communication ETF",
     "VIXY": "VIX Short-Term", "FXE": "Euro ETF", "UUP": "Dollar ETF",
+    # Metals commodity ETFs
+    "GLD": "SPDR Gold", "SLV": "iShares Silver",
 }
 
 
