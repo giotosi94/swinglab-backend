@@ -16,6 +16,7 @@ from app.routes import telegram
 from app.routes import system
 from app.routes import crash_deploy
 from app.routes import scheduler as scheduler_routes
+from app.routes import metals as metals_routes
 from app.config import settings as app_settings
 
 _scheduler_task = None
@@ -28,6 +29,7 @@ async def _positions_tick_loop():
 
     interval = max(5, int(getattr(app_settings, "POSITIONS_TICK_MINUTES", 15) or 15)) * 60
     print(f"[SCHEDULER] positions-tick loop started (every {interval // 60} min)")
+    # small delay after boot
     await asyncio.sleep(20)
     while True:
         try:
@@ -53,6 +55,7 @@ async def lifespan(app: FastAPI):
     global _scheduler_task
     await connect_db()
     enabled = bool(getattr(app_settings, "INTERNAL_SCHEDULER", False))
+    # also allow plain env string "1"/"true"
     env_flag = os.getenv("INTERNAL_SCHEDULER", "").strip().lower()
     if env_flag in ("1", "true", "yes", "on"):
         enabled = True
@@ -96,6 +99,7 @@ app.include_router(ml.router)
 app.include_router(system.router)
 app.include_router(crash_deploy.router)
 app.include_router(scheduler_routes.router)
+app.include_router(metals_routes.router)
 app.include_router(debug.router, prefix="/api/debug", tags=["Debug"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram"])
 
@@ -113,6 +117,7 @@ def root():
             "ml_integration": True,
             "software_sl_tp": True,
             "positions_tick_23_5": True,
+            "metals_gld_slv": True,
         }
     }
 
