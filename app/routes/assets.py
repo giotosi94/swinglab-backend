@@ -5,9 +5,10 @@ from app.db.mongodb import get_db
 router = APIRouter()
 
 # Ticker esclusi dall'universo trade (indici/ETF macro + residui ricerche)
+# GLD/SLV NON sono qui: gestiti come METALS con max_metals_pct nel RiskManager
 EXCLUDED_TICKERS = [
     "SPY", "QQQ", "IWM", "DIA", "VXX", "VIXY", "TLT", "HYG",
-    "LQD", "GLD", "USO", "RSP", "IWO", "FXE", "UUP", "EEM", "IYT",
+    "LQD", "USO", "RSP", "IWO", "FXE", "UUP", "EEM", "IYT",
 ]
 
 
