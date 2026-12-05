@@ -1,61 +1,50 @@
 """
-🎯 AGENTE 5: Adaptive Position Manager (APM) v1.7 — restored for 23/5
-Gestisce le posizioni aperte in modo ADATTIVO.
-force=True bypasses the interval timer (used by positions-tick / internal scheduler).
+Adaptive Position Manager — post-entry risk management.
+Persists flat decision docs for the APM timeline UI.
 """
 from datetime import datetime, timedelta
+
 from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
-from app.services.alpaca_trader import (
-    close_position, close_position_partial, update_stop_loss, get_positions, get_latest_price
-)
+from app.services.alpaca_client import close_position, get_positions
 from app.services.telegram_bot import send_telegram
 
 
 class AdaptivePositionManager(BaseAgent):
     def __init__(self):
-        super().__init__("adaptive_position_manager")
-        self._current_market_regime = "NEUTRAL"
-        self._current_market_confidence = 50
+        super().__init__(name="adaptive_position_manager", version="2.1")
 
     def default_params(self) -> dict:
         return {
             "apm_enabled": True,
-            "check_interval_minutes": 30,
-            "urgent_check_enabled": True,
+            "apm_check_interval_hours": 3,
             "max_loss_pct": -8.0,
-            "scale_out_enabled": True,
-            "tighten_stop_enabled": True,
-            "min_confluence_to_hold": 40,
             "telegram_alerts": True,
+            "tighten_stop_enabled": True,
         }
 
     async def check_urgent_triggers(self, context: dict) -> dict:
         """Controlli urgenti: max loss, hard SL software. Gira anche fuori RTH."""
         params = await self.get_params()
-        if not params.get("urgent_check_enabled", True):
-            return {"status": "disabled", "actions_taken": []}
+        if not params.get("apm_enabled", True):
+            return {"status": "disabled", "actions": []}
 
-        positions = context.get("positions") or []
-        if not positions:
-            return {"status": "no_positions", "actions_taken": []}
-
-        actions_taken = []
-        max_loss = params.get("max_loss_pct", -8.0)
+        positions = context.get("positions") or await get_positions() or []
+        max_loss = float(params.get("max_loss_pct", -8.0))
+        actions = []
 
         for pos in positions:
-            symbol = pos.get("symbol")
+            symbol = pos.get("symbol") or pos.get("ticker")
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
             if not symbol:
                 continue
-            # Hard max loss exit
             if pnl_pct <= max_loss:
                 try:
                     result = await close_position(symbol)
                     if result:
-                        actions_taken.append({
+                        actions.append({
                             "ticker": symbol,
-                            "action": "URGENT_EXIT",
+                            "action": "EXIT",
                             "reason": f"max_loss {pnl_pct:.1f}% <= {max_loss}%",
                             "pnl_pct": pnl_pct,
                         })
@@ -63,15 +52,10 @@ class AdaptivePositionManager(BaseAgent):
                 except Exception as e:
                     print(f"  APM urgent exit error {symbol}: {e}")
 
-        return {
-            "status": "ok",
-            "actions_taken": actions_taken,
-            "checked": len(positions),
-        }
+        return {"status": "ok", "actions": actions}
 
     async def _should_run_now(self, params: dict) -> dict:
         """Timer check — skipped when force=True."""
-        interval = params.get("check_interval_minutes", 30)
         db = get_db()
         state = await db.auto_trader.find_one({"_id": "apm_state"}) or {}
         last = state.get("last_run")
@@ -79,53 +63,52 @@ class AdaptivePositionManager(BaseAgent):
             return {"run": True, "reason": "first_run"}
         try:
             if isinstance(last, str):
-                last_dt = datetime.fromisoformat(last.replace("Z", "+00:00")).replace(tzinfo=None)
+                last_dt = datetime.fromisoformat(last.replace("Z", ""))
             else:
                 last_dt = last
-            elapsed = (datetime.utcnow() - last_dt).total_seconds() / 60
-            if elapsed >= interval:
-                return {"run": True, "reason": f"elapsed {elapsed:.0f}m >= {interval}m"}
+            interval_h = float(params.get("apm_check_interval_hours", 3))
+            elapsed = (datetime.utcnow() - last_dt).total_seconds() / 60.0
+            interval_m = interval_h * 60.0
+            if elapsed >= interval_m:
+                return {"run": True, "reason": f"elapsed {elapsed:.0f}m >= {interval_m:.0f}m"}
             return {
                 "run": False,
-                "reason": f"timer: {elapsed:.0f}m / {interval}m",
-                "next_check": (last_dt + timedelta(minutes=interval)).isoformat(),
+                "reason": f"timer: {elapsed:.0f}m / {interval_m:.0f}m",
             }
         except Exception:
             return {"run": True, "reason": "parse_error"}
 
     async def analyze(self, context: dict) -> dict:
-        """Analizza posizioni. force=True bypassa il timer (positions-tick 23/5)."""
-        db = get_db()
         params = await self.get_params()
-
         if not params.get("apm_enabled", True):
-            return {"status": "disabled", "message": "APM is disabled in settings", "actions_taken": []}
+            return {"status": "disabled", "decisions": [], "actions_taken": []}
 
-        market_ctx = context.get("market_context", {})
-        self._current_market_regime = market_ctx.get("market_regime", "NEUTRAL")
-        self._current_market_confidence = market_ctx.get("regime_confidence", 50)
-
-        positions = context.get("positions", [])
+        force = bool(context.get("force") or context.get("force_apm"))
+        positions = context.get("positions") or await get_positions() or []
         if not positions:
-            return {"status": "no_positions", "message": "No positions to analyze", "decisions": [], "actions_taken": []}
+            return {
+                "status": "no_positions",
+                "message": "No positions to analyze",
+                "decisions": [],
+                "actions_taken": [],
+            }
 
-        # force=True → positions-tick / internal scheduler (bypass interval)
-        if not context.get("force"):
+        if not force:
             should_run = await self._should_run_now(params)
-            if not should_run["run"]:
+            if not should_run.get("run"):
                 return {
-                    "status": "skipped_timer",
+                    "status": "skipped",
                     "message": should_run["reason"],
-                    "next_check": should_run.get("next_check"),
                     "decisions": [],
                     "actions_taken": [],
                 }
 
         decisions = []
         actions_taken = []
+        max_loss = float(params.get("max_loss_pct", -8.0))
 
         for pos in positions:
-            symbol = pos.get("symbol")
+            symbol = pos.get("symbol") or pos.get("ticker")
             current_price = float(pos.get("current_price", 0) or 0)
             entry_price = float(pos.get("avg_entry_price", 0) or 0)
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
@@ -135,8 +118,6 @@ class AdaptivePositionManager(BaseAgent):
             decision = "HOLD"
             reason = f"pnl={pnl_pct:.1f}%"
 
-            # Soft exit on deep loss if urgent didn't catch it
-            max_loss = params.get("max_loss_pct", -8.0)
             if pnl_pct <= max_loss:
                 try:
                     result = await close_position(symbol)
@@ -161,7 +142,32 @@ class AdaptivePositionManager(BaseAgent):
                 "current": current_price,
             })
 
-        # Persist last run
+        db = get_db()
+
+        # Persist each decision for the APM timeline UI (flat schema)
+        try:
+            col = db["agent_decisions_adaptive_position_manager"]
+            docs = []
+            now = datetime.utcnow()
+            action_tickers = {a["ticker"] for a in actions_taken}
+            for d in decisions:
+                docs.append({
+                    "ticker": d.get("ticker"),
+                    "decision": d.get("decision"),
+                    "reason": d.get("reason"),
+                    "current_pnl_pct": d.get("pnl_pct"),
+                    "pnl_pct": d.get("pnl_pct"),
+                    "action_taken": d.get("ticker") in action_tickers and d.get("decision") != "HOLD",
+                    "entry": d.get("entry"),
+                    "current": d.get("current"),
+                    "created_at": now,
+                    "agent": "adaptive_position_manager",
+                })
+            if docs:
+                await col.insert_many(docs)
+        except Exception as e:
+            print(f"  APM decisions persist error: {e}")
+
         try:
             await db.auto_trader.update_one(
                 {"_id": "apm_state"},
