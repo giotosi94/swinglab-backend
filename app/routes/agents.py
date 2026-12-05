@@ -1,1 +1,216 @@
-SEE_ARTIFACT
+from fastapi import APIRouter
+from app.agents.orchestrator import Orchestrator
+from app.agents.shared_brain import brain
+from datetime import datetime, timedelta
+
+router = APIRouter()
+
+_orch = None
+
+def _get_orch():
+    global _orch
+    if _orch is None:
+        _orch = Orchestrator()
+    return _orch
+
+
+@router.get("/status")
+async def agents_status():
+    orch = _get_orch()
+    status = await orch.get_status()
+    status["shared_brain"] = await brain.get_full_state()
+    return status
+
+
+@router.post("/run")
+async def run_pipeline():
+    orch = _get_orch()
+    return await orch.run()
+
+
+LEARN_ALL_ENABLED = True
+
+
+@router.post("/learn")
+async def learn_all(force: bool = False):
+    if not LEARN_ALL_ENABLED and not force:
+        return {
+            "status": "disabled",
+            "message": "Learning Loop disabilitato. Usa force=true per forzare.",
+        }
+    orch = _get_orch()
+    results = await orch.learn_all()
+    return {"status": "ok", "results": results}
+
+
+@router.get("/brain")
+async def get_brain():
+    return await brain.get_full_state()
+
+
+@router.post("/professional-report")
+async def professional_report(force: bool = False):
+    from app.services.professional_report import generate_and_save_if_needed
+    orch = _get_orch()
+    try:
+        market = await brain.get_market() or {}
+        ctx = {
+            "regime": market.get("regime"),
+            "regime_detail": market.get("regime_detail"),
+            "confidence": market.get("confidence"),
+            "exposure_multiplier": market.get("exposure_multiplier"),
+            "breadth_pct": market.get("breadth_pct"),
+            "volatility": market.get("volatility"),
+            "leadership": market.get("leadership"),
+            "rotation": market.get("rotation"),
+            "focus_sectors": market.get("focus_sectors") or [],
+            "avoid_sectors": market.get("avoid_sectors") or [],
+        }
+        result = await generate_and_save_if_needed(ctx, force=force)
+        return {"status": "ok", "result": result}
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+
+def _normalize_apm_decision(d: dict) -> dict:
+    data = d.get("data") if isinstance(d.get("data"), dict) else {}
+    decision = (
+        d.get("decision")
+        or data.get("decision")
+        or data.get("action")
+        or d.get("type")
+        or "HOLD"
+    )
+    decision_u = str(decision).upper().replace(" ", "_")
+    aliases = {
+        "POSITION_HOLD": "HOLD",
+        "HOLD_POSITION": "HOLD",
+        "SCALE": "SCALE_OUT",
+        "SCALEOUT": "SCALE_OUT",
+        "TIGHTEN": "TIGHTEN_STOP",
+        "TIGHTEN_STOP_LOSS": "TIGHTEN_STOP",
+        "CLOSE": "EXIT",
+        "SELL": "EXIT",
+        "URGENT_EXIT": "EXIT",
+    }
+    decision_u = aliases.get(decision_u, decision_u)
+    if decision_u not in ("HOLD", "EXIT", "SCALE_OUT", "TIGHTEN_STOP", "SKIP"):
+        if str(decision).upper() in ("HOLD", "EXIT", "SCALE_OUT", "TIGHTEN_STOP", "SKIP"):
+            decision_u = str(decision).upper()
+
+    ticker = (
+        d.get("ticker")
+        or data.get("ticker")
+        or data.get("symbol")
+        or d.get("symbol")
+        or "—"
+    )
+    pnl = d.get("current_pnl_pct")
+    if pnl is None:
+        pnl = d.get("pnl_pct")
+    if pnl is None:
+        pnl = data.get("current_pnl_pct", data.get("pnl_pct"))
+    try:
+        pnl = float(pnl) if pnl is not None else None
+    except (TypeError, ValueError):
+        pnl = None
+
+    reason = d.get("reason") or d.get("reasoning") or data.get("reason") or data.get("reasoning") or ""
+    action_taken = d.get("action_taken")
+    if action_taken is None:
+        action_taken = bool(data.get("action_taken")) or decision_u in ("EXIT", "SCALE_OUT", "TIGHTEN_STOP")
+
+    created = d.get("created_at")
+    if hasattr(created, "isoformat"):
+        created = created.isoformat()
+
+    return {
+        "id": str(d.get("_id", "")),
+        "ticker": str(ticker).upper() if ticker else "—",
+        "decision": decision_u,
+        "reason": reason,
+        "current_pnl_pct": pnl,
+        "action_taken": bool(action_taken) and decision_u != "HOLD",
+        "state_snapshot": d.get("state_snapshot") or data.get("state_snapshot"),
+        "created_at": created,
+    }
+
+
+@router.get("/apm-history")
+async def apm_decisions(limit: int = 30):
+    from app.db.mongodb import get_db
+    db = get_db()
+    col = db["agent_decisions_adaptive_position_manager"]
+    raw = await col.find().sort("created_at", -1).to_list(limit)
+    decisions = [_normalize_apm_decision(d) for d in raw]
+    return {"decisions": decisions}
+
+
+@router.get("/apm/status")
+async def apm_status():
+    from app.db.mongodb import get_db
+    db = get_db()
+    params_doc = await db.agent_memory_adaptive_position_manager.find_one({"_id": "params"})
+    return {
+        "enabled": params_doc.get("apm_enabled", True) if params_doc else True,
+        "interval_hours": params_doc.get("apm_check_interval_hours", 3) if params_doc else 3,
+        "params": params_doc or {},
+    }
+
+
+@router.get("/apm/summary")
+async def apm_summary(days: int = 7):
+    from app.db.mongodb import get_db
+    db = get_db()
+    col = db["agent_decisions_adaptive_position_manager"]
+    cutoff = datetime.utcnow() - timedelta(days=days)
+    raw = await col.find({"created_at": {"$gte": cutoff}}).to_list(500)
+    decisions = [_normalize_apm_decision(d) for d in raw]
+    counts = {"HOLD": 0, "EXIT": 0, "SCALE_OUT": 0, "TIGHTEN_STOP": 0, "SKIP": 0, "OTHER": 0}
+    actions = 0
+    for d in decisions:
+        key = d.get("decision") or "OTHER"
+        if key in counts:
+            counts[key] += 1
+        else:
+            counts["OTHER"] += 1
+        if d.get("action_taken") or key in ("EXIT", "SCALE_OUT", "TIGHTEN_STOP"):
+            actions += 1
+    return {
+        "days": days,
+        "total_decisions": len(decisions),
+        "actions_taken": actions,
+        "by_decision": counts,
+        "counts": counts,
+        "holds": counts["HOLD"],
+        "exits": counts["EXIT"],
+        "scale_outs": counts["SCALE_OUT"],
+        "tightens": counts["TIGHTEN_STOP"],
+    }
+
+
+@router.post("/apm/learn")
+async def apm_learn():
+    orch = _get_orch()
+    try:
+        result = await orch.apm.learn()
+        return {"status": "ok", "learning_result": result}
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+
+@router.post("/apm/force-run")
+async def apm_force_run():
+    orch = _get_orch()
+    try:
+        from app.services.alpaca_client import get_positions
+        positions = await get_positions() or []
+        market = await brain.get_market() or {}
+        result = await orch.apm.analyze({
+            "market_context": market,
+            "positions": positions,
+            "force": True,
+        })
+        return {"status": "ok", "result": result}
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
