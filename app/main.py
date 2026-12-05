@@ -2,28 +2,77 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from datetime import datetime
+import asyncio
+import os
 
 from app.db.mongodb import connect_db, close_db
 from app.routes import sectors, assets, scanner, targets, data
 from app.routes import agents
 from app.routes import settings
-from app.routes import trades  # NEW
+from app.routes import trades
 from app.routes import ml
-from app.routes import debug  # 🚨 EMERGENCY DEBUG ENDPOINTS
-from app.routes import telegram  # 🆕 v3.7 Telegram notifications
-from app.routes import system  # 🩺 v5.0 System Health Dashboard
-from app.routes import crash_deploy  # 🎯 Progetto Alpha — Crash Deploy
+from app.routes import debug
+from app.routes import telegram
+from app.routes import system
+from app.routes import crash_deploy
+from app.routes import scheduler as scheduler_routes
+from app.config import settings as app_settings
+
+_scheduler_task = None
+
+
+async def _positions_tick_loop():
+    """Internal 23/5 loop: APM/positions only. Controlled by INTERNAL_SCHEDULER."""
+    from app.services.auto_trader import _get_orchestrator
+    from app.services.session_utils import get_market_session
+
+    interval = max(5, int(getattr(app_settings, "POSITIONS_TICK_MINUTES", 15) or 15)) * 60
+    print(f"[SCHEDULER] positions-tick loop started (every {interval // 60} min)")
+    await asyncio.sleep(20)
+    while True:
+        try:
+            session = get_market_session()
+            if session.get("is_open"):
+                orch = _get_orchestrator()
+                result = await orch.run_positions_tick(force_apm=True)
+                print(
+                    f"[SCHEDULER] tick status={result.get('status')} "
+                    f"session={session.get('session')} "
+                    f"positions={result.get('positions')} "
+                    f"errors={result.get('errors')}"
+                )
+            else:
+                print(f"[SCHEDULER] skip session={session.get('session')}")
+        except Exception as e:
+            print(f"[SCHEDULER] error: {e}")
+        await asyncio.sleep(interval)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _scheduler_task
     await connect_db()
+    enabled = bool(getattr(app_settings, "INTERNAL_SCHEDULER", False))
+    env_flag = os.getenv("INTERNAL_SCHEDULER", "").strip().lower()
+    if env_flag in ("1", "true", "yes", "on"):
+        enabled = True
+    if enabled:
+        _scheduler_task = asyncio.create_task(_positions_tick_loop())
+    else:
+        print("[SCHEDULER] INTERNAL_SCHEDULER disabled (set env INTERNAL_SCHEDULER=1 to enable)")
     yield
+    if _scheduler_task:
+        _scheduler_task.cancel()
+        try:
+            await _scheduler_task
+        except asyncio.CancelledError:
+            pass
     await close_db()
 
 app = FastAPI(
     title="SwingLab API",
     description="Swing Trading Analysis & Multi-Agent AI System with APM v4.0",
-    version="4.0.0",
+    version="4.1.0",
     lifespan=lifespan
 )
 
@@ -42,12 +91,13 @@ app.include_router(targets.router, prefix="/api/targets", tags=["Targets"])
 app.include_router(data.router, prefix="/api/data", tags=["Data"])
 app.include_router(agents.router, prefix="/api/agents", tags=["Agents"])
 app.include_router(settings.router, prefix="/api/settings", tags=["Settings"])
-app.include_router(trades.router, prefix="/api/trades", tags=["Trades"])  # NEW
+app.include_router(trades.router, prefix="/api/trades", tags=["Trades"])
 app.include_router(ml.router)
 app.include_router(system.router)
-app.include_router(crash_deploy.router)  # 🎯 Progetto Alpha — Crash Deploy
-app.include_router(debug.router, prefix="/api/debug", tags=["Debug"])  # 🚨 EMERGENCY
-app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram"])  # 🆕 v3.7
+app.include_router(crash_deploy.router)
+app.include_router(scheduler_routes.router)
+app.include_router(debug.router, prefix="/api/debug", tags=["Debug"])
+app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram"])
 
 @app.get("/")
 def root():
@@ -55,13 +105,14 @@ def root():
         "app": "SwingLab",
         "description": "Swing Trading Analysis & Multi-Agent AI System with APM",
         "status": "ok",
-        "version": "4.0.0",
+        "version": "4.1.0",
         "features": {
             "multi_agent": True,
             "agents_count": 5,
             "apm_enabled": True,
             "ml_integration": True,
             "software_sl_tp": True,
+            "positions_tick_23_5": True,
         }
     }
 
