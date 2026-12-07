@@ -943,6 +943,12 @@ class AlphaStrategist(BaseAgent):
             action_counts[shadow_action] += 1
             if shadow_action == "WOULD_WAIT" and status == "DETECTED":
                 continue
+            soft_warnings = []
+            if regime in ("BULL",) or market_ctx.get("regime_detail") == "EARLY_RECOVERY":
+                if "CYCLE_UPPER_EXTENDED" in reasons:
+                    soft_warnings.append("CYCLE_UPPER_SOFTENED")
+                if "NO_QUALIFIED_REVERSAL" in reasons:
+                    soft_warnings.append("REVERSAL_SOFTENED")
             shadow_candidates.append({
                 "ticker": ticker,
                 "shadow_action": shadow_action,
@@ -961,6 +967,7 @@ class AlphaStrategist(BaseAgent):
                 "trade_ready": trade_ready,
                 "blocking_phase": blocking,
                 "rejection_reasons": list(dict.fromkeys(reasons)),
+                "soft_warnings": soft_warnings,
                 "live_execution_enabled": False,
             })
         priority = {"WOULD_BUY": 0, "WOULD_ARM": 1, "WOULD_WAIT": 2, "WOULD_REJECT": 3}
@@ -983,8 +990,14 @@ class AlphaStrategist(BaseAgent):
             return []
         stop_cap = float(params.get("max_stop_cap_pct", 8.0))
         target_mult = float(params.get("max_target_atr_mult", 4.0))
+        entry_buffer = float(params.get("max_entry_buffer_pct", 1.5)) / 100.0
+        high_score_buffer = float(params.get("max_high_score_buffer_pct", 3.0)) / 100.0
         tracked = ("ARMED", "TRIGGERED", "CONFIRMED_4H", "CONFIRMED_DAILY", "WAIT_RETEST")
+        regime = market_ctx.get("market_regime", "NEUTRAL")
+        regime_detail = market_ctx.get("regime_detail", "")
+        recovery_or_bull = regime_detail == "EARLY_RECOVERY" or regime == "BULL"
         rows = []
+        skipped_price = []
         for shadow_asset in shadow_assets:
             ticker = shadow_asset.get("ticker", "")
             if not ticker or ticker in open_tickers:
@@ -992,24 +1005,34 @@ class AlphaStrategist(BaseAgent):
             max_strategy = shadow_asset.get("max_strategy") or {}
             if max_strategy.get("live_policy") != LIVE_MAX_POLICY:
                 continue
-            if (max_strategy.get("cycle_gate") or {}).get("upper_block"):
+            cycle_upper = bool((max_strategy.get("cycle_gate") or {}).get("upper_block"))
+            if cycle_upper and not recovery_or_bull:
                 continue
             if live_cycle_blocked((assets_map.get(ticker) or {}).get("cycle_context")):
                 continue
             plan = max_strategy.get("entry_plan") or {}
-            if plan.get("status") not in tracked:
+            status = plan.get("status")
+            if status not in tracked:
                 continue
             if not max_strategy.get("strategy_eligible") or not plan.get("weekly_plan_qualified"):
                 continue
-            if plan.get("blocking_phase"):
+            if plan.get("blocking_phase") and not (recovery_or_bull and cycle_upper):
                 continue
             price = float(shadow_asset.get("price") or 0)
             trigger = float(plan.get("trigger_price") or 0)
             maximum_entry = float(plan.get("maximum_entry_price") or 0)
             invalidation = float(plan.get("invalidation_price") or 0)
+            max_score = float(max_strategy.get("max_score") or 0)
             if price <= 0 or trigger <= 0 or maximum_entry <= trigger:
                 continue
-            if not (trigger <= price <= maximum_entry):
+            # Buffer: high score can tolerate more overshoot
+            buffer = high_score_buffer if max_score >= 75 else entry_buffer
+            max_allowed = maximum_entry * (1 + buffer)
+            is_armed = status == "ARMED"
+            in_window = trigger <= price <= max_allowed
+            # ARMED can be conditional even if price is still below trigger
+            if not in_window and not (is_armed and price < trigger and price > invalidation):
+                skipped_price.append(f"{ticker}({status},score={max_score:.0f},px={price:.2f},trig={trigger:.2f},max={maximum_entry:.2f})")
                 continue
             if invalidation and price <= invalidation:
                 continue
@@ -1022,12 +1045,13 @@ class AlphaStrategist(BaseAgent):
             target_price = price * (1 + target_pct / 100)
             risk = price - stop_loss
             asset = assets_map.get(ticker, {})
-            max_score = float(max_strategy.get("max_score") or 0)
+            conditional = is_armed and price < trigger
             rows.append({
                 "ticker": ticker,
                 "channel": "MAX",
                 "price": round(price, 2),
                 "confluence": max_score,
+                "conditional": conditional,
                 "max_score": max_score,
                 "setup_score": asset.get("setup_score", 0),
                 "setup_type": f"max_{plan.get('status', '').lower()}",
@@ -1049,8 +1073,19 @@ class AlphaStrategist(BaseAgent):
                 "weekly_trend": (asset.get("mtf") or {}).get("weekly_trend", "UNKNOWN"),
                 "sector_flow": "NEUTRAL",
             })
-        rows.sort(key=lambda row: -row["max_score"])
-        return rows[: int(params.get("max_live_slots", 4)) * 2]
+        # Priorità: score alto prima, poi non-conditional prima di conditional
+        rows.sort(key=lambda row: (-row["max_score"], row.get("conditional", False)))
+        slots = int(params.get("max_live_slots", 4)) * 2
+        selected = rows[:slots]
+        if selected:
+            ranking = ", ".join(
+                f"{r['ticker']}({r['max_score']:.0f},{'cond' if r.get('conditional') else 'now'})"
+                for r in selected[:8]
+            )
+            print(f"  🟠 Max live ranking: {ranking}")
+        if skipped_price:
+            print(f"  🟠 Max live skipped price window: {', '.join(skipped_price[:6])}")
+        return selected
 
     @staticmethod
     def _trend_ema(values, period):
