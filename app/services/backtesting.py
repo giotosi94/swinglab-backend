@@ -1427,20 +1427,30 @@ async def run_backtest(
                     del max_setups[max_ticker]
                     continue
                 status = setup_info.get("status")
+                score = float(setup_info.get("max_score") or 0)
+                # Entry window allargato come nel live (buffer 1.5%, 3% se score alto)
+                buffer = 0.03 if score >= 75 else 0.015
+                max_entry_allowed = maximum_entry * (1 + buffer) if maximum_entry else 0
                 entry_px = None
+                conditional = False
                 if status in ("CONFIRMED_4H", "CONFIRMED_DAILY"):
                     if age == 1:
                         entry_px = bar.get("o") or bar["c"]
                 elif status == "WAIT_RETEST":
-                    if bar["l"] <= maximum_entry and bar["c"] >= trigger:
+                    if bar["l"] <= max_entry_allowed and bar["c"] >= trigger:
                         entry_px = bar["c"]
+                elif status == "ARMED":
+                    # ARMED = ordine condizionale: entra solo se il prezzo tocca il trigger
+                    if bar["h"] >= trigger and bar["c"] <= max_entry_allowed:
+                        entry_px = max(bar.get("o") or trigger, trigger)
+                        conditional = True
                 elif bar["h"] >= trigger:
                     entry_px = max(bar.get("o") or trigger, trigger)
                 if entry_px is None:
                     continue
-                if entry_px > maximum_entry:
+                if max_entry_allowed and entry_px > max_entry_allowed:
                     max_stats["skipped_above_max_entry"] += 1
-                    if status in ("CONFIRMED_4H", "CONFIRMED_DAILY") or bar["c"] > maximum_entry:
+                    if status in ("CONFIRMED_4H", "CONFIRMED_DAILY") or bar["c"] > max_entry_allowed:
                         del max_setups[max_ticker]
                     continue
                 stop_floor = entry_px * (1 - max_stop_cap_pct / 100)
@@ -1512,6 +1522,12 @@ async def run_backtest(
             open_alpha = len(positions) - open_trend - open_max
             reserved_max = max(0, min(int(max_slots), max_positions)) if use_max_strategy else 0
             max_free = max(0, min(slots, reserved_max - open_max))
+            # Rank: rebound STRONG/GOOD first, then score
+            quality_rank = {"STRONG": 0, "GOOD": 1, "WEAK": 2, "NONE": 3}
+            max_candidates.sort(key=lambda c: (
+                quality_rank.get((c[10] if len(c) > 10 else "NONE"), 3),
+                -c[1],
+            ))
             selected = []
             for max_candidate in max_candidates:
                 if len(selected) >= max_free:
