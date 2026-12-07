@@ -114,6 +114,12 @@ def _compact_signal(ticker, date_text, result):
         "cycle_deep_base": bool((result.get("cycle_gate") or {}).get("deep_cycle_base")),
         "rounding_exemption_used": bool((result.get("cycle_gate") or {}).get("rounding_exemption_used")),
         "overhead_headroom_atr": (result.get("cycle_gate") or {}).get("overhead_headroom_atr"),
+        "rebound_quality": (result.get("rebound_quality") or {}).get("quality"),
+        "rebound_score": (result.get("rebound_quality") or {}).get("score", 0),
+        "hell_days": (result.get("rebound_quality") or {}).get("hell_days", 0),
+        "drawdown_pct": (result.get("rebound_quality") or {}).get("drawdown_pct", 0),
+        "strategy_eligible": bool(result.get("strategy_eligible")),
+        "live_eligible": bool(result.get("live_eligible")),
     }
 
 

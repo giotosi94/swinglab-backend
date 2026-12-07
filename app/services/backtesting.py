@@ -1018,6 +1018,7 @@ async def run_backtest(
             {"qualified": True, "version": MAX_SCAN_VERSION, "date": {"$gte": sorted_dates[max(0, len(sorted_dates) - days - 30)], "$lte": backtest_dates[-1]}},
             {"_id": 0, "ticker": 1, "date": 1, "status": 1, "order_action": 1, "trade_ready": 1,
              "trigger_price": 1, "maximum_entry_price": 1, "invalidation_price": 1, "atr14": 1,
+             "rebound_quality": 1, "rebound_score": 1, "hell_days": 1, "drawdown_pct": 1, "strategy_eligible": 1,
              "trigger_source": 1, "strategy_type": 1, "max_score": 1,
              "cycle_usable": 1, "cycle_position_pct": 1, "cycle_prior_advance_pct": 1,
              "rounding_exemption_used": 1, "overhead_headroom_atr": 1},
@@ -1040,6 +1041,11 @@ async def run_backtest(
             headroom = signal.get("overhead_headroom_atr")
             if max_min_headroom_atr > 0 and headroom is not None and headroom < max_min_headroom_atr:
                 max_filter_stats["headroom_blocked"] += 1
+                continue
+            # Filtro rebound: se presente, scarta NONE/WEAK per avvicinarsi al live
+            rq = signal.get("rebound_quality")
+            if rq in ("NONE", "WEAK") and signal.get("max_score", 0) < 70:
+                max_filter_stats["rebound_weak_skipped"] = max_filter_stats.get("rebound_weak_skipped", 0) + 1
                 continue
             max_signals_by_date.setdefault(signal["date"], []).append(signal)
             max_signals_loaded += 1
