@@ -117,18 +117,27 @@ async def evaluate_max(db, lookback_days: int = 90) -> dict:
 
 async def run_performance_job(lookback_days: int = 90) -> dict:
     db = get_db()
-    macro = await evaluate_macro(db, lookback_days)
-    max_ = await evaluate_max(db, lookback_days)
+    try:
+        macro = await evaluate_macro(db, lookback_days)
+    except Exception as e:
+        macro = {"error": str(e)}
+    try:
+        max_ = await evaluate_max(db, lookback_days)
+    except Exception as e:
+        max_ = {"error": str(e)}
     result = {
         "macro": macro,
         "max": max_,
         "computed_at": datetime.utcnow().isoformat(),
     }
-    await db.agent_performance.replace_one(
-        {"_id": "latest"},
-        {"_id": "latest", **result},
-        upsert=True,
-    )
+    try:
+        await db.agent_performance.replace_one(
+            {"_id": "latest"},
+            {"_id": "latest", **result},
+            upsert=True,
+        )
+    except Exception as e:
+        result["save_error"] = str(e)
     return result
 
 
