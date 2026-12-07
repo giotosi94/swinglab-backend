@@ -1152,6 +1152,97 @@ def _multi_timeframe_plan(daily, bars_4h, structural_base, active_base, profiles
         },
     }
 
+
+def _rebound_quality(df, profiles, bottom, phase, atr):
+    """
+    5 ingredienti per riconoscere un rimbalzo (Massimo Rea style) + tempo all'inferno.
+    Ritorna score 0-100 e dettagli.
+    """
+    if df is None or len(df) < 30 or atr <= 0:
+        return {"score": 0, "ingredients": {}, "hell_days": 0, "quality": "NONE"}
+
+    price = _safe_float(df["Close"].iloc[-1])
+    last = df.iloc[-1]
+    high = _safe_float(last["High"])
+    low = _safe_float(last["Low"])
+    open_ = _safe_float(last["Open"])
+    close = _safe_float(last["Close"])
+    volume = _safe_float(last["Volume"])
+    vol20 = _safe_float(df["Volume"].tail(20).mean())
+    range_ = high - low
+    body = abs(close - open_)
+    upper_wick = high - max(close, open_)
+    lower_wick = min(close, open_) - low
+
+    # 1. POC support / proximity
+    poc60 = (profiles.get("poc60") or {}).get("poc") or 0
+    poc20 = (profiles.get("poc20") or {}).get("poc") or 0
+    poc_dist = min(
+        abs(price - poc60) / atr if poc60 else 99,
+        abs(price - poc20) / atr if poc20 else 99,
+    )
+    poc_ok = poc_dist <= 1.2
+
+    # 2. Candela Siffredi (forte breakout: range ampio + close forte + body dominante)
+    siffredi = bool(
+        range_ >= atr * 1.4
+        and close > open_
+        and body >= range_ * 0.55
+        and upper_wick <= range_ * 0.30
+        and close >= high - range_ * 0.25
+    )
+
+    # 3. Volume sulla candela di rottura
+    vol_ok = bool(volume >= vol20 * 1.3) if vol20 > 0 else False
+
+    # 4. Base / accumulo
+    base_ok = bottom.get("state") in ("ACCUMULATING", "BOTTOM_BUILDING") or phase.get("momentum_score", 0) >= 4
+
+    # 5. Cambio di momentum
+    mom_ok = bool(phase.get("momentum_change"))
+
+    ingredients = {
+        "poc_support": poc_ok,
+        "siffredi_candle": siffredi,
+        "volume_confirm": vol_ok,
+        "base_accumulation": base_ok,
+        "momentum_change": mom_ok,
+    }
+    count = sum(1 for v in ingredients.values() if v)
+    score = int(count / 5 * 100)
+
+    # Tempo all'inferno: barre consecutive sotto il massimo recente (o sotto EMA20 se disponibile)
+    hell_days = 0
+    high_look = _safe_float(df["High"].tail(120).max()) if len(df) >= 30 else price
+    for i in range(len(df) - 1, max(0, len(df) - 120), -1):
+        if _safe_float(df["Close"].iloc[i]) < high_look * 0.92:
+            hell_days += 1
+        else:
+            break
+
+    drawdown = bottom.get("drawdown_52w_pct", 0)
+    # Qualità
+    if count >= 4 and drawdown <= -25:
+        quality = "STRONG"
+    elif count >= 3 and drawdown <= -15:
+        quality = "GOOD"
+    elif count >= 2:
+        quality = "WEAK"
+    else:
+        quality = "NONE"
+
+    return {
+        "score": score,
+        "ingredients": ingredients,
+        "ingredients_hit": count,
+        "hell_days": hell_days,
+        "drawdown_pct": drawdown,
+        "quality": quality,
+        "siffredi_range_atr": round(range_ / atr, 2) if atr else 0,
+        "volume_ratio": round(volume / vol20, 2) if vol20 else 0,
+    }
+
+
 def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
     if df is None or len(df) < 140:
         return {"status": "INSUFFICIENT_DATA", "bars": 0 if df is None else len(df), "data_eligible": False, "strategy_eligible": False, "trade_ready": False}
@@ -1340,6 +1431,16 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
                 "stop_reference": speculative_setup.get("neck_low"),
                 "requires_position_setup_match": True,
             }
+    rebound = _rebound_quality(data, profiles, bottom, phase, atr)
+    # Boost score se rebound quality è alta
+    if rebound["quality"] == "STRONG":
+        score = min(100, score + 18)
+    elif rebound["quality"] == "GOOD":
+        score = min(100, score + 10)
+    # Se rebound STRONG e non c'è hard block, considera strategy_eligible anche con alcuni soft reject
+    if rebound["quality"] == "STRONG" and not phase.get("falling_knife_block") and not phase.get("new_weekly_low"):
+        strategy_eligible = True
+
     return _native({
         "status": "OK", "version": "max_structure_v1_5_2", "bars_analyzed": len(data), "price": round(price, 2), "atr14": round(atr, 4), "atr14_pct": round(atr / price * 100, 2) if price > 0 else 0,
         "data_quality": quality, "profiles": profiles, "structural_profiles": structural, "master_poc": structural[0] if structural else None,
@@ -1350,6 +1451,7 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
         "execution_4h": mtf_plan["execution_4h"], "entry_plan": mtf_plan["entry_plan"],
         "compression": compression, "bottom": bottom, "triggers": triggers, "cycle_gate": cycle_gate,
         "data_rejection_reasons": data_rejections, "strategy_rejection_reasons": strategy_rejections, "rejection_reasons": rejection_reasons,
+        "rebound_quality": rebound,
         "max_score": round(min(100, score), 1), "data_eligible": data_eligible, "strategy_eligible": strategy_eligible, "watch_ready": watch_ready,
         "tranche_1_ready": tranche_1_ready, "tranche_2_ready": tranche_2_ready, "tranche_3_ready": tranche_3_ready,
         "planned_tranche_pct": planned_tranche_pct, "entry_trigger": entry_trigger, "trade_ready": trade_ready,

@@ -968,6 +968,10 @@ class AlphaStrategist(BaseAgent):
                 "blocking_phase": blocking,
                 "rejection_reasons": list(dict.fromkeys(reasons)),
                 "soft_warnings": soft_warnings,
+                "rebound_quality": (max_strategy.get("rebound_quality") or {}).get("quality"),
+                "rebound_score": (max_strategy.get("rebound_quality") or {}).get("score", 0),
+                "hell_days": (max_strategy.get("rebound_quality") or {}).get("hell_days", 0),
+                "drawdown_pct": (max_strategy.get("rebound_quality") or {}).get("drawdown_pct", 0),
                 "live_execution_enabled": False,
             })
         priority = {"WOULD_BUY": 0, "WOULD_ARM": 1, "WOULD_WAIT": 2, "WOULD_REJECT": 3}
@@ -1052,6 +1056,9 @@ class AlphaStrategist(BaseAgent):
                 "price": round(price, 2),
                 "confluence": max_score,
                 "conditional": conditional,
+                "rebound_quality": (max_strategy.get("rebound_quality") or {}).get("quality"),
+                "hell_days": (max_strategy.get("rebound_quality") or {}).get("hell_days", 0),
+                "drawdown_pct": (max_strategy.get("rebound_quality") or {}).get("drawdown_pct", 0),
                 "max_score": max_score,
                 "setup_score": asset.get("setup_score", 0),
                 "setup_type": f"max_{plan.get('status', '').lower()}",
@@ -1074,7 +1081,13 @@ class AlphaStrategist(BaseAgent):
                 "sector_flow": "NEUTRAL",
             })
         # Priorità: score alto prima, poi non-conditional prima di conditional
-        rows.sort(key=lambda row: (-row["max_score"], row.get("conditional", False)))
+        # Priorità: rebound STRONG/GOOD prima, poi score, poi non-conditional
+        quality_rank = {"STRONG": 0, "GOOD": 1, "WEAK": 2, "NONE": 3}
+        rows.sort(key=lambda row: (
+            quality_rank.get(row.get("rebound_quality") or "NONE", 3),
+            -row["max_score"],
+            row.get("conditional", False),
+        ))
         slots = int(params.get("max_live_slots", 4)) * 2
         selected = rows[:slots]
         if selected:
