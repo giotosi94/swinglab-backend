@@ -301,3 +301,15 @@ async def apm_force_run():
         return {"status": "ok", "result": result}
     except Exception as e:
         return {"status": "error", "error": str(e)}
+
+
+@router.get("/performance")
+async def agents_performance():
+    from app.services.agent_performance import get_performance
+    return await get_performance()
+
+
+@router.post("/performance/run")
+async def agents_performance_run(lookback_days: int = 90):
+    from app.services.agent_performance import run_performance_job
+    return await run_performance_job(lookback_days=lookback_days)
