@@ -249,13 +249,22 @@ def is_running():
 async def get_scan_status():
     db = get_db()
     job_id = f"max_scan_{SCAN_VERSION}"
+    # Projection light: avoid loading done_tickers and skip expensive count when busy
     job = await db.max_scan_jobs.find_one({"_id": job_id}, {"done_tickers": 0}) or {"_id": job_id, "status": "not_started"}
     job["_id"] = str(job["_id"])
     job["running_now"] = _SCAN_STATE["running"]
-    job["signals_in_db"] = await db.max_backtest_signals.count_documents({"version": SCAN_VERSION})
+    # Count only if not running hard (or use cached signals_saved from job)
+    if not _SCAN_STATE["running"]:
+        try:
+            job["signals_in_db"] = await db.max_backtest_signals.count_documents({"version": SCAN_VERSION})
+        except Exception:
+            job["signals_in_db"] = job.get("signals_saved", 0)
+    else:
+        job["signals_in_db"] = job.get("signals_saved", 0)
     for key in ("started_at", "updated_at", "finished_at"):
         if job.get(key) and hasattr(job[key], "isoformat"):
             job[key] = job[key].isoformat()
     total = job.get("tickers_total") or 0
     job["progress_pct"] = round((job.get("tickers_done") or 0) / total * 100, 1) if total else 0
+    job["status"] = job.get("status") or ("running" if _SCAN_STATE["running"] else "unknown")
     return job
