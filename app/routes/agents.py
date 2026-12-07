@@ -309,7 +309,7 @@ async def agents_performance():
     return await get_performance()
 
 
-@router.post("/performance/run")
+@router.api_route("/performance/run", methods=["GET", "POST"])
 async def agents_performance_run(lookback_days: int = 90):
     from app.services.agent_performance import run_performance_job
     return await run_performance_job(lookback_days=lookback_days)
