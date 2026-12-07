@@ -55,6 +55,11 @@ async def _positions_tick_loop():
                 print(f"[SCHEDULER] equity snapshot error: {snap_err}")
 
             if session.get("is_open"):
+                try:
+                    from app.services.data_fetcher import refresh_index_bars
+                    await refresh_index_bars()
+                except Exception as idx_err:
+                    print(f"[SCHEDULER] index refresh error: {idx_err}")
                 orch = _get_orchestrator()
                 result = await orch.run_positions_tick(force_apm=True)
                 print(

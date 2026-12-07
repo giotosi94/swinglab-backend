@@ -633,6 +633,8 @@ async def fetch_bars_from_api(client, symbol, limit=252):
                 bars = data.get("bars", [])
                 if bars:
                     bars.reverse()
+                    if symbol in ("SPY", "QQQ", "RSP", "IWM"):
+                        print(f"  [BARS] {symbol} feed={feed} n={len(bars)} last={bars[-1].get('t','')[:10]}")
                     return bars
         except Exception as e:
             print(f"  Alpaca {feed} error {symbol}: {e}")
@@ -1556,3 +1558,79 @@ async def fetch_and_analyze_stocks(force=False):
         traceback.print_exc()
     print("=" * 50)
     return results
+
+async def refresh_index_bars(symbols=None):
+    """
+    Dedicated refresh for SPY/QQQ/RSP/IWM.
+    Updates stock_bars and market_regime so POC and regime use fresh data.
+    """
+    symbols = symbols or ["SPY", "QQQ", "RSP", "IWM"]
+    db = get_db()
+    async with httpx.AsyncClient(timeout=20) as client:
+        for symbol in symbols:
+            try:
+                bars = await fetch_bars_from_api(client, symbol, limit=60)
+                if not bars or len(bars) < 5:
+                    print(f"  [INDEX] {symbol} no bars")
+                    continue
+                # Normalize to stock_bars format
+                normalized = []
+                for b in bars:
+                    normalized.append({
+                        "date": (b.get("t") or "")[:10],
+                        "o": float(b.get("o") or 0),
+                        "h": float(b.get("h") or 0),
+                        "l": float(b.get("l") or 0),
+                        "c": float(b.get("c") or 0),
+                        "v": float(b.get("v") or 0),
+                    })
+                normalized = [b for b in normalized if b["date"] and b["c"] > 0]
+                if len(normalized) < 5:
+                    continue
+                last = normalized[-1]
+                prev = normalized[-2]
+                change_pct = round((last["c"] - prev["c"]) / prev["c"] * 100, 2) if prev["c"] else 0
+                closes = [b["c"] for b in normalized]
+                # Simple RSI
+                rsi = 50.0
+                if len(closes) >= 15:
+                    gains = losses = 0.0
+                    for i in range(-14, 0):
+                        diff = closes[i] - closes[i-1]
+                        if diff >= 0: gains += diff
+                        else: losses -= diff
+                    avg_gain = gains / 14
+                    avg_loss = losses / 14
+                    rsi = 100 - 100 / (1 + avg_gain / avg_loss) if avg_loss else 100.0
+                # EMA20
+                ema20 = closes[-1]
+                if len(closes) >= 20:
+                    k = 2 / 21
+                    ema20 = sum(closes[:20]) / 20
+                    for c in closes[20:]:
+                        ema20 = c * k + ema20 * (1 - k)
+                await db.stock_bars.update_one(
+                    {"ticker": symbol},
+                    {"$set": {
+                        "ticker": symbol,
+                        "bars": normalized,
+                        "last_bar_date": last["date"],
+                        "updated_at": datetime.utcnow(),
+                    }},
+                    upsert=True,
+                )
+                await db.market_regime.update_one(
+                    {"symbol": symbol},
+                    {"$set": {
+                        "symbol": symbol,
+                        "price": round(last["c"], 2),
+                        "change_pct": change_pct,
+                        "rsi": round(rsi, 1),
+                        "ema20": round(ema20, 2),
+                        "updated_at": datetime.utcnow(),
+                    }},
+                    upsert=True,
+                )
+                print(f"  [INDEX] {symbol} ${last['c']:.2f} ({change_pct:+.2f}%) rsi={rsi:.1f}")
+            except Exception as e:
+                print(f"  [INDEX] {symbol} error: {e}")

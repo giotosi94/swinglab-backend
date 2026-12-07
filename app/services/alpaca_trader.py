@@ -623,19 +623,32 @@ def market_session_now():
     }
 
 
+MACRO_SYMBOLS = {"SPY", "QQQ", "RSP", "IWM", "DIA"}
+
 async def get_live_prices(symbols):
     if not symbols:
         return {}
     symbols_str = ",".join(symbols[:50])
-    url = "{}/v2/stocks/snapshots?symbols={}&feed=iex".format(ALPACA_DATA, symbols_str)
     session = market_session_now()
     now_utc = datetime.now(timezone.utc)
+    # Prefer SIP for macro indices, fall back to IEX
+    has_macro = any(s in MACRO_SYMBOLS for s in symbols[:50])
+    feeds = ("sip", "iex") if has_macro else ("iex",)
     async with httpx.AsyncClient(timeout=10) as client:
+        data = {}
+        for feed in feeds:
+            url = "{}/v2/stocks/snapshots?symbols={}&feed={}".format(ALPACA_DATA, symbols_str, feed)
+            try:
+                r = await client.get(url, headers=HEADERS)
+                if r.status_code == 200:
+                    data = r.json()
+                    if data:
+                        break
+            except Exception as e:
+                print(f"Live prices {feed} error: {e}")
+        if not data:
+            return {}
         try:
-            r = await client.get(url, headers=HEADERS)
-            if r.status_code != 200:
-                return {}
-            data = r.json()
             prices = {}
             for sym, snap in data.items():
                 latest = snap.get("latestTrade", {})
@@ -667,7 +680,7 @@ async def get_live_prices(symbols):
                     "trade_time": trade_dt.isoformat() if trade_dt else None,
                     "trade_date_et": trade_date_et,
                     "traded_today": traded_today,
-                    "stale": not traded_today,
+                    "stale": (not traded_today) or (session.get("is_open") and age_minutes is not None and age_minutes > 30),
                     "age_minutes": age_minutes,
                     "session": session["session"],
                 }

@@ -65,6 +65,11 @@ class Orchestrator:
 
         t1 = time.time()
         try:
+            from app.services.data_fetcher import refresh_index_bars
+            await refresh_index_bars()
+        except Exception as e:
+            print(f"  [INDEX] refresh failed: {e}")
+        try:
             market_context = await self.macro.analyze()
             report["steps"]["macro_analyst"] = {
                 "status": "ok",
