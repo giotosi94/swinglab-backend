@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import asyncio
 import os
 
@@ -34,6 +34,26 @@ async def _positions_tick_loop():
     while True:
         try:
             session = get_market_session()
+            # Always record equity snapshot (even outside market hours)
+            try:
+                from app.services.alpaca_trader import get_account
+                from app.db.mongodb import get_db
+                account = await get_account()
+                if account:
+                    db = get_db()
+                    await db.equity_snapshots.insert_one({
+                        "ts": datetime.utcnow(),
+                        "equity": float(account.get("equity", 0)),
+                        "cash": float(account.get("cash", 0)),
+                        "buying_power": float(account.get("buying_power", 0)),
+                        "session": session.get("session"),
+                    })
+                    # Keep only last 7 days of snapshots
+                    cutoff = datetime.utcnow() - timedelta(days=7)
+                    await db.equity_snapshots.delete_many({"ts": {"$lt": cutoff}})
+            except Exception as snap_err:
+                print(f"[SCHEDULER] equity snapshot error: {snap_err}")
+
             if session.get("is_open"):
                 orch = _get_orchestrator()
                 result = await orch.run_positions_tick(force_apm=True)
@@ -44,7 +64,7 @@ async def _positions_tick_loop():
                     f"errors={result.get('errors')}"
                 )
             else:
-                print(f"[SCHEDULER] skip session={session.get('session')}")
+                print(f"[SCHEDULER] skip APM session={session.get('session')}")
         except Exception as e:
             print(f"[SCHEDULER] error: {e}")
         await asyncio.sleep(interval)

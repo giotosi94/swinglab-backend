@@ -524,6 +524,29 @@ async def alpaca_summary():
     return await get_alpaca_summary()
 
 
+
+@router.get("/alpaca/equity-snapshots")
+async def equity_snapshots(hours: int = 24):
+    """Local equity snapshots recorded every tick (always, not only market hours)."""
+    from datetime import datetime, timedelta
+    db = get_db()
+    cutoff = datetime.utcnow() - timedelta(hours=max(1, min(hours, 168)))
+    docs = await db.equity_snapshots.find(
+        {"ts": {"$gte": cutoff}},
+        {"_id": 0, "ts": 1, "equity": 1, "session": 1},
+    ).sort("ts", 1).to_list(2000)
+    points = []
+    for d in docs:
+        ts = d.get("ts")
+        if ts:
+            points.append({
+                "date": int(ts.timestamp()),
+                "equity": round(float(d.get("equity", 0)), 2),
+                "session": d.get("session"),
+            })
+    return {"points": points, "count": len(points)}
+
+
 @router.get("/alpaca/history")
 async def alpaca_history():
     return await get_portfolio_periods()
