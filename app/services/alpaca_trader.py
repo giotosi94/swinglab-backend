@@ -10,6 +10,8 @@ ALPACA_BASE = "https://paper-api.alpaca.markets" if settings.ALPACA_PAPER else "
 ALPACA_DATA = "https://data.alpaca.markets"
 
 
+LAST_ALPACA_ERROR = None
+
 HEADERS = {
     "APCA-API-KEY-ID": settings.ALPACA_API_KEY,
     "APCA-API-SECRET-KEY": settings.ALPACA_SECRET_KEY,
@@ -29,8 +31,11 @@ async def alpaca_request(method, url, json=None):
         if r.status_code in (200, 201, 204):
             return r.json() if r.text else {}
         else:
-            print("Alpaca error {}: {}".format(r.status_code, r.text[:200]))
-            return {"_error": r.status_code, "_text": r.text[:300]}
+            err = "Alpaca error {}: {}".format(r.status_code, r.text[:300])
+            print(err)
+            global LAST_ALPACA_ERROR
+            LAST_ALPACA_ERROR = {"status": r.status_code, "text": r.text[:300]}
+            return None
 
 
 # ============================================
@@ -353,6 +358,45 @@ async def place_brackets_after_fill(symbol: str, qty: float, take_profit: float,
 # ============================================
 # OCO Order (legacy — mantenuto per retrocompat, ma NON usato col fractional)
 # ============================================
+
+
+async def place_long_oco(symbol: str, qty: float, take_profit: float, stop_loss: float):
+    """One OCO sell for the whole-share part. Alpaca rejects two separate sells on the same qty."""
+    whole = int(abs(qty))
+    if whole < 1:
+        return {"ok": False, "error": "qty < 1"}
+    global LAST_ALPACA_ERROR
+    LAST_ALPACA_ERROR = None
+    payload = {
+        "symbol": symbol,
+        "qty": str(whole),
+        "side": "sell",
+        "type": "limit",
+        "time_in_force": "gtc",
+        "order_class": "oco",
+        "take_profit": {"limit_price": str(round(take_profit, 2))},
+        "stop_loss": {"stop_price": str(round(stop_loss, 2))},
+    }
+    result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=payload)
+    if not result:
+        # Fallback: stop only, so the position is at least protected.
+        LAST_ALPACA_ERROR = None
+        stop_payload = {
+            "symbol": symbol,
+            "qty": str(whole),
+            "side": "sell",
+            "type": "stop",
+            "time_in_force": "gtc",
+            "stop_price": str(round(stop_loss, 2)),
+        }
+        stop_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=stop_payload)
+        return {
+            "ok": bool(stop_res),
+            "mode": "stop_only",
+            "order_id": (stop_res or {}).get("id"),
+            "error": None if stop_res else LAST_ALPACA_ERROR,
+        }
+    return {"ok": True, "mode": "oco", "order_id": result.get("id"), "error": None}
 
 async def place_oco_order(
     symbol: str,

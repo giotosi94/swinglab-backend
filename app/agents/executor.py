@@ -145,8 +145,9 @@ class Executor(BaseAgent):
                 sl = round(entry * 0.94, 2)
                 tp = round(entry * 1.08, 2)
                 try:
-                    await place_brackets_after_fill(symbol, qty, tp, sl)
-                    print(f"  brackets placed {symbol} sl={sl} tp={tp}")
+                    from app.services.alpaca_trader import place_long_oco
+                    res = await place_long_oco(symbol, qty, tp, sl)
+                    print(f"  brackets {symbol} {res}")
                 except Exception as e:
                     print(f"  bracket error {symbol}: {e}")
 

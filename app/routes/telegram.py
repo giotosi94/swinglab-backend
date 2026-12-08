@@ -176,45 +176,30 @@ async def telegram_test_chart():
 
 @router.api_route("/force-brackets", methods=["GET", "POST"])
 async def force_brackets():
-    """Force place SL/TP on all open positions missing them."""
-    from app.services.alpaca_trader import get_positions, get_orders, place_brackets_after_fill
+    """Replace open sells with one OCO (stop + target) per long position."""
+    import asyncio
+    from app.services.alpaca_trader import (
+        get_positions, get_orders, alpaca_request, ALPACA_BASE, place_long_oco,
+    )
     positions = await get_positions() or []
-    orders = await get_orders(status="open", limit=100) or []
-    symbols_with_sl = {o.get("symbol") for o in orders if o.get("type") in ("stop", "stop_limit")}
     placed = []
     for pos in positions:
         symbol = pos.get("symbol")
-        if not symbol or symbol in symbols_with_sl:
+        raw_qty = float(pos.get("qty") or 0)
+        if not symbol or raw_qty <= 0:
             continue
-        qty = abs(float(pos.get("qty") or 0))
         entry = float(pos.get("avg_entry_price") or 0)
-        if qty <= 0 or entry <= 0:
+        if entry <= 0 or int(raw_qty) < 1:
+            placed.append({"symbol": symbol, "error": "qty < 1"})
             continue
         sl = round(entry * 0.94, 2)
         tp = round(entry * 1.08, 2)
-        try:
-            from app.services.alpaca_trader import alpaca_request, ALPACA_BASE
-            # Cancel existing open orders for this symbol first
-            open_orders = await get_orders(status="open", limit=100) or []
-            for o in open_orders:
-                if o.get("symbol") == symbol:
-                    try:
-                        await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, o.get("id")))
-                    except Exception:
-                        pass
-            whole_qty = str(int(qty))
-            if int(qty) <= 0:
-                placed.append({"symbol": symbol, "error": "qty < 1"}); continue
-            tp_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
-                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "limit",
-                "time_in_force": "day", "limit_price": str(tp),
-            })
-            sl_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
-                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "stop",
-                "time_in_force": "day", "stop_price": str(sl),
-            })
-            placed.append({"symbol": symbol, "qty": whole_qty, "sl": sl, "tp": tp, "sl_res": str(sl_res)[:100], "tp_res": str(tp_res)[:100]})
-        except Exception as e:
-            placed.append({"symbol": symbol, "error": str(e)})
+        open_orders = await get_orders(status="open", limit=100) or []
+        for o in open_orders:
+            if o.get("symbol") == symbol and o.get("id"):
+                await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, o.get("id")))
+        await asyncio.sleep(0.6)
+        res = await place_long_oco(symbol, raw_qty, tp, sl)
+        placed.append({"symbol": symbol, "qty": int(raw_qty), "sl": sl, "tp": tp, **res})
     return {"placed": placed, "count": len(placed)}
 
