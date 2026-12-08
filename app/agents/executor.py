@@ -1,3 +1,19 @@
+
+async def _send_chart(symbol, levels, quality, status):
+    try:
+        from app.services.chart_print import render_chart, build_caption
+        from app.services.telegram_bot import send_telegram_photo
+        from app.db.mongodb import get_db
+        db = get_db()
+        doc = await db.assets.find_one({"ticker": symbol}, {"bars": 1})
+        bars = (doc or {}).get("bars") or []
+        img = render_chart(symbol, bars, levels)
+        if img:
+            caption = build_caption(symbol, levels, quality, status)
+            await send_telegram_photo(img, caption)
+    except Exception as e:
+        print(f"chart send error {symbol}: {e}")
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from app.agents.base_agent import BaseAgent
@@ -216,6 +232,7 @@ class Executor(BaseAgent):
                     if tp and sl and filled_qty > 0:
                         brackets = await place_brackets_after_fill(symbol, filled_qty, float(tp), float(sl))
                         result["brackets"] = brackets
+                    await _send_chart(symbol, {"entry": avg_price, "stop": sl, "t1": tp, "poc": trade.get("poc")}, trade.get("rebound_quality"), "FILLED")
                 else:
                     # Pending — registra per reconcile
                     db = get_db()

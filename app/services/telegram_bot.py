@@ -32,6 +32,21 @@ def _split_message(message: str, max_len: int = TELEGRAM_MAX_LEN):
     return chunks
 
 
+
+async def send_telegram_photo(image_bytes: bytes, caption: str = ""):
+    if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID or not image_bytes:
+        return False
+    url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendPhoto"
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            files = {"photo": ("chart.png", image_bytes, "image/png")}
+            data = {"chat_id": settings.TELEGRAM_CHAT_ID, "caption": caption[:1024], "parse_mode": "HTML"}
+            r = await client.post(url, data=data, files=files)
+            return r.status_code == 200
+    except Exception as e:
+        print(f"Telegram photo error: {e}")
+        return False
+
 async def send_telegram(message):
     if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
         print("Telegram not configured")
