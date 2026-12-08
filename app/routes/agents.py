@@ -245,7 +245,7 @@ async def apm_position_targets():
     """T1/T2/T3 scale-out 30/30/25 for each open position."""
     from app.db.mongodb import get_db
     from app.services.alpaca_trader import get_positions
-    from app.services.structure_targets import scale_levels
+    from app.services.structure_targets import scale_levels, structural_ladder
 
     db = get_db()
     positions = await get_positions() or []
@@ -267,7 +267,12 @@ async def apm_position_targets():
         trail = float((trailing or {}).get("stop_price") or 0)
         if trail > stop:
             stop = trail
-        levels = scale_levels(entry, buy.get("target") or 0, buy, current)
+        doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
+        ladder = structural_ladder((doc or {}).get("bars") or [], current, entry)
+        if ladder.get("source") != "structure":
+            ladder = scale_levels(entry, buy.get("target") or 0, buy, current)
+        targets = {key: ladder.get(key) or {} for key in ("t1", "t2", "t3", "moon")}
+        finale = (targets.get("moon") or targets.get("t3") or {}).get("price") or float(buy.get("target") or 0)
         out.append({
             "ticker": symbol,
             "entry_price": round(entry, 2),
@@ -275,13 +280,17 @@ async def apm_position_targets():
             "pnl_pct": round(pnl_pct, 2),
             "qty": qty,
             "stop_loss": round(stop, 2),
-            "original_target": float(buy.get("target") or (levels.get("t3") or {}).get("price") or 0),
+            "original_target": finale,
             "setup_type": buy.get("setup_type") or "unknown",
             "confluence": buy.get("confluence") or 0,
-            "is_adaptive": bool(buy.get("adaptive_t1_pct")),
+            "is_adaptive": ladder.get("source") == "structure",
             "last_target_hit": int(buy.get("last_target_hit") or 0),
             "partial_scaled_out": bool(buy.get("partial_scaled_out")),
-            "targets": {"t1": levels.get("t1") or {}, "t2": levels.get("t2") or {}, "t3": levels.get("t3") or {}},
+            "targets": targets,
+            "fib_1272": ladder.get("fib_1272"),
+            "fib_1618": ladder.get("fib_1618"),
+            "highs": ladder.get("highs"),
+            "source": ladder.get("source"),
         })
     return {"positions": out, "count": len(out)}
 

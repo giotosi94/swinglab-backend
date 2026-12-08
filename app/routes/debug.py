@@ -711,6 +711,15 @@ async def positions_detail():
         if trailing_stop and trailing_stop > stop_loss:
             effective_stop = trailing_stop
 
+        from app.services.structure_targets import structural_ladder
+        bars_doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
+        ladder = structural_ladder((bars_doc or {}).get("bars") or [], current_price, entry_price)
+        structure_target = 0
+        if ladder.get("source") == "structure":
+            structure_target = (ladder.get("moon") or ladder.get("t3") or {}).get("price") or 0
+            if structure_target:
+                target = structure_target
+
         stop_distance_pct = 0
         target_distance_pct = 0
         if current_price > 0:

@@ -128,3 +128,165 @@ def scale_levels(entry: float, target: float = 0, buy: dict = None, current: flo
         }
     return out
 
+
+def structural_ladder(bars, price: float = 0, entry: float = 0) -> dict:
+    """
+    Weekly upside map.
+    Nearest POC, unfilled inefficiency close, swing low under the prior highs,
+    then those highs. Past the highs: Fibonacci 1.272 and 1.618 of that leg.
+    """
+    rows = _bars(bars)
+    current = price or (rows[-1]["c"] if rows else 0)
+    entry = entry or current
+    if len(rows) < 30 or current <= 0:
+        return {"source": "none", "t1": {}, "t2": {}, "t3": {}}
+    weekly = _weekly(rows)
+    frame = weekly if len(weekly) >= 30 else rows
+    highs = [row["h"] for row in frame]
+    lows = [row["l"] for row in frame]
+    volumes = [row["v"] for row in frame]
+    peak = max(range(len(highs)), key=lambda index: highs[index])
+    moon = highs[peak]
+    poc, nodes = _profile(highs, lows, volumes)
+    named = [
+        ("POC", _first_above(current, [poc] + nodes)),
+        ("Chiusura inefficienza", _gap_close(highs, lows, current)),
+        ("Minimo pre-massimi", _prior_low(highs, lows, peak, current)),
+        ("Massimi", moon if moon > current * 1.003 else 0),
+    ]
+    base = _prior_low(highs, lows, peak, 0) or min(lows)
+    fib = _fib(base, moon)
+    if current >= moon * 0.98:
+        named.append(("Fib 1.272", fib["1272"]))
+        named.append(("Fib 1.618", fib["1618"]))
+    ordered = [(name, level) for name, level in named if level and level > current * 1.003]
+    ordered.sort(key=lambda item: item[1])
+    sizes = (30, 30, 25, 15, 0, 0)
+    keys = ("t1", "t2", "t3", "moon", "fib", "fib2")
+    slots = {"source": "structure", "fib_1272": fib["1272"], "fib_1618": fib["1618"], "highs": round(moon, 2)}
+    for index, (name, level) in enumerate(ordered[:6]):
+        slots[keys[index]] = _slot(level, entry, current, sizes[index], name)
+    for key in ("t1", "t2", "t3"):
+        slots.setdefault(key, {})
+    return slots
+
+
+def _bars(bars):
+    rows = []
+    for bar in bars or []:
+        if not isinstance(bar, dict):
+            continue
+        high = _f(bar.get("h", bar.get("High")))
+        low = _f(bar.get("l", bar.get("Low")))
+        close = _f(bar.get("c", bar.get("Close")))
+        volume = _f(bar.get("v", bar.get("Volume")))
+        stamp = str(bar.get("date") or bar.get("datetime") or "")[:10]
+        if high <= 0 or low <= 0 or close <= 0 or high < low:
+            continue
+        rows.append({"date": stamp, "h": high, "l": low, "c": close, "v": max(volume, 0.0)})
+    return rows
+
+
+def _weekly(rows):
+    from datetime import date as date_cls
+    buckets = []
+    current = None
+    for row in rows:
+        key = None
+        if len(row["date"]) == 10:
+            year, month, day = (int(part) for part in row["date"].split("-"))
+            key = date_cls(year, month, day).isocalendar()[:2]
+        if current is None or current["key"] != key:
+            if current:
+                buckets.append(current)
+            current = dict(row)
+            current["key"] = key
+        else:
+            current["h"] = max(current["h"], row["h"])
+            current["l"] = min(current["l"], row["l"])
+            current["c"] = row["c"]
+            current["v"] += row["v"]
+    if current:
+        buckets.append(current)
+    return buckets
+
+
+def _profile(highs, lows, volumes, bins=48):
+    lo = min(lows)
+    hi = max(highs)
+    if hi <= lo:
+        return 0.0, []
+    width = (hi - lo) / bins
+    hist = [0.0] * bins
+    for high, low, volume in zip(highs, lows, volumes):
+        if volume <= 0:
+            continue
+        start = min(bins - 1, max(0, int((low - lo) / width)))
+        end = min(bins - 1, max(0, int((high - lo) / width)))
+        share = volume / max(1, end - start + 1)
+        for index in range(start, end + 1):
+            hist[index] += share
+    peak = max(range(bins), key=lambda index: hist[index])
+    nodes = []
+    for index in range(1, bins - 1):
+        if hist[index] >= hist[peak] * 0.55 and hist[index] >= hist[index - 1] and hist[index] >= hist[index + 1]:
+            nodes.append(round(lo + (index + 0.5) * width, 2))
+    return round(lo + (peak + 0.5) * width, 2), nodes
+
+
+def _first_above(price, levels):
+    above = sorted(level for level in levels if level and level > price * 1.003)
+    return above[0] if above else 0.0
+
+
+def _gap_close(highs, lows, price):
+    pending = []
+    for index in range(2, len(highs)):
+        if highs[index] < lows[index - 2]:
+            top = lows[index - 2]
+            if top <= price * 1.003:
+                continue
+            if any(highs[later] >= top for later in range(index + 1, len(highs))):
+                continue
+            pending.append(top)
+    return round(min(pending), 2) if pending else 0.0
+
+
+def _prior_low(highs, lows, peak, price):
+    span = 3
+    swings = []
+    for index in range(span, max(span, peak)):
+        window = lows[index - span:index + span + 1]
+        if lows[index] <= min(window) and highs[peak] - lows[index] >= highs[peak] * 0.04:
+            swings.append(lows[index])
+    above = [level for level in swings if level > price * 1.003]
+    if above:
+        return round(above[-1], 2)
+    if swings and swings[-1] > price * 1.003:
+        return round(swings[-1], 2)
+    return 0.0
+
+
+def _fib(base, high):
+    if high <= base:
+        return {"1272": 0.0, "1618": 0.0}
+    leg = high - base
+    return {"1272": round(base + leg * 1.272, 2), "1618": round(base + leg * 1.618, 2)}
+
+
+def _slot(level, entry, current, size, label):
+    level = round(float(level), 2)
+    span = level - entry
+    progress = max(0.0, min(100.0, (current - entry) / span * 100)) if span > 0 else 0.0
+    return {
+        "price": level,
+        "target_price": level,
+        "pct": round((level / entry - 1) * 100, 2) if entry else 0,
+        "size_pct": size,
+        "progress": round(progress, 1),
+        "reached": bool(current >= level),
+        "distance_pct": round((level - current) / current * 100, 2) if current else 0,
+        "label": label,
+    }
+
+
