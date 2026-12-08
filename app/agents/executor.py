@@ -126,17 +126,29 @@ class Executor(BaseAgent):
             symbol = pos.get("symbol")
             if not symbol or symbol in symbols_with_sl:
                 continue
-            qty = abs(float(pos.get("qty") or 0))
+            raw_qty = float(pos.get("qty") or 0)
+            qty = abs(raw_qty)
             entry = float(pos.get("avg_entry_price") or 0)
             if qty <= 0 or entry <= 0:
                 continue
-            sl = round(entry * 0.94, 2)
-            tp = round(entry * 1.08, 2)
-            try:
-                await place_brackets_after_fill(symbol, qty, tp, sl)
-                print(f"  brackets placed {symbol} sl={sl} tp={tp}")
-            except Exception as e:
-                print(f"  bracket error {symbol}: {e}")
+            is_short = raw_qty < 0
+            if is_short:
+                sl = round(entry * 1.06, 2)
+                tp = round(entry * 0.92, 2)
+                try:
+                    from app.services.alpaca_trader import place_short_brackets_after_fill
+                    await place_short_brackets_after_fill(symbol, qty, tp, sl)
+                    print(f"  short brackets {symbol} sl={sl} tp={tp}")
+                except Exception as e:
+                    print(f"  short bracket error {symbol}: {e}")
+            else:
+                sl = round(entry * 0.94, 2)
+                tp = round(entry * 1.08, 2)
+                try:
+                    await place_brackets_after_fill(symbol, qty, tp, sl)
+                    print(f"  brackets placed {symbol} sl={sl} tp={tp}")
+                except Exception as e:
+                    print(f"  bracket error {symbol}: {e}")
 
     async def _reconcile_pending(self, db) -> dict:
         """Riconcilia ordini pending dalla pipeline precedente."""

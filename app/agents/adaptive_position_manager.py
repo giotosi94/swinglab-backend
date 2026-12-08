@@ -137,6 +137,23 @@ class AdaptivePositionManager(BaseAgent):
             decision = "HOLD"
             reason = f"pnl={pnl_pct:.1f}%"
 
+            # Structure RR check
+            stop = float(pos.get("stop_loss") or entry_price * 0.92)
+            t1 = float(pos.get("target_price") or entry_price * 1.08)
+            t2 = float(pos.get("target_t2") or entry_price * 1.15)
+            rr = rr_decision(entry_price, current_price, stop, t1, t2)
+            if rr["action"] == "close" and pnl_pct > 0:
+                try:
+                    result = await close_position(symbol)
+                    if result:
+                        decision = "EXIT"
+                        reason = f"rr_close {rr['reason']} r={rr.get('r_now')}"
+                        actions_taken.append({"ticker": symbol, "action": "EXIT", "reason": reason, "pnl_pct": pnl_pct})
+                        decisions.append({"ticker": symbol, "decision": decision, "reason": reason, "pnl_pct": pnl_pct, "entry": entry_price, "current": current_price, "rr": rr})
+                        continue
+                except Exception:
+                    pass
+
             if pnl_pct <= max_loss:
                 try:
                     result = await close_position(symbol)

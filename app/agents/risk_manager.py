@@ -44,6 +44,9 @@ class RiskManager(BaseAgent):
             "trend_live_slots": 4,
             "trend_min_risk_reward": 0.0,
             "max_metals_pct": 10.0,
+            "short_enabled": True,
+            "short_slots": 2,
+            "short_max_pct": 5.0,
             "metals_enabled": True,
         }
 
@@ -223,6 +226,16 @@ class RiskManager(BaseAgent):
             if channel == "TREND" and trend_live_enabled:
                 if open_trend_positions + sum(1 for t in approved_trades if t.get("channel") == "TREND") >= trend_live_slots:
                     rejected_trades.append({**c, "reason": f"TREND live slots full ({trend_live_slots})"}); continue
+            if channel == "SHORT":
+                short_slots = int(params.get("short_slots", 2))
+                short_max_pct = float(params.get("short_max_pct", 5.0))
+                open_shorts = sum(1 for p in positions if float(p.get("qty") or 0) < 0)
+                if open_shorts + sum(1 for t in approved_trades if t.get("channel") == "SHORT") >= short_slots:
+                    rejected_trades.append({**c, "reason": f"SHORT slots full ({short_slots})"}); continue
+                short_mv = sum(abs(float(p.get("market_value") or 0)) for p in positions if float(p.get("qty") or 0) < 0)
+                short_room = max(0.0, equity * (short_max_pct / 100.0) - short_mv)
+                if short_room < 100:
+                    rejected_trades.append({**c, "reason": f"SHORT sleeve full ({short_max_pct}%)"}); continue
 
             sector = ticker_to_sector.get(ticker, c.get("sector") or "UNKNOWN")
             if sector_counts.get(sector, 0) + sum(1 for t in approved_trades if t.get("sector") == sector) >= max_per_sector:
@@ -271,6 +284,11 @@ class RiskManager(BaseAgent):
             if cash - used - notional_usd < 0:
                 rejected_trades.append({**c, "reason": "Insufficient cash"}); continue
 
+            if channel == "SHORT":
+                short_max_pct = float(params.get("short_max_pct", 5.0))
+                short_mv = sum(abs(float(p.get("market_value") or 0)) for p in positions if float(p.get("qty") or 0) < 0)
+                short_room = max(0.0, equity * (short_max_pct / 100.0) - short_mv)
+                notional_usd = min(notional_usd, short_room)
             approved_trades.append({
                 **c, "notional_usd": round(notional_usd, 2), "sizing_mode": "notional",
                 "approved": True, "sector": sector,
