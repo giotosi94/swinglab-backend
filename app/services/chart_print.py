@@ -29,6 +29,7 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     volumes = np.array([_f(b, "volume", "v") or 1 for b in bars])
     if closes.max() <= 0 or (closes.max() - closes.min()) < 0.01:
         return b""
+    n = len(bars)
 
     fig, (ax, axv) = plt.subplots(2, 1, figsize=(12, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
     fig.patch.set_facecolor("#0f172a")
