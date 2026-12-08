@@ -240,6 +240,52 @@ def _normalize_apm_decision(d: dict) -> dict:
     }
 
 
+@router.get("/apm/position-targets")
+async def apm_position_targets():
+    """T1/T2/T3 scale-out 30/30/25 for each open position."""
+    from app.db.mongodb import get_db
+    from app.services.alpaca_trader import get_positions
+    from app.services.structure_targets import scale_levels
+
+    db = get_db()
+    positions = await get_positions() or []
+    out = []
+    for pos in positions:
+        symbol = pos.get("symbol")
+        if not symbol:
+            continue
+        entry = float(pos.get("avg_entry_price") or 0)
+        current = float(pos.get("current_price") or 0)
+        qty = abs(float(pos.get("qty") or 0))
+        pnl_pct = float(pos.get("unrealized_plpc") or 0) * 100
+        buy = await db.trade_history.find_one(
+            {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
+            sort=[("date", -1)],
+        ) or {}
+        trailing = await db.trailing_stops.find_one({"ticker": symbol})
+        stop = float(buy.get("stop_loss") or 0)
+        trail = float((trailing or {}).get("stop_price") or 0)
+        if trail > stop:
+            stop = trail
+        levels = scale_levels(entry, buy.get("target") or 0, buy, current)
+        out.append({
+            "ticker": symbol,
+            "entry_price": round(entry, 2),
+            "current_price": round(current, 2),
+            "pnl_pct": round(pnl_pct, 2),
+            "qty": qty,
+            "stop_loss": round(stop, 2),
+            "original_target": float(buy.get("target") or (levels.get("t3") or {}).get("price") or 0),
+            "setup_type": buy.get("setup_type") or "unknown",
+            "confluence": buy.get("confluence") or 0,
+            "is_adaptive": bool(buy.get("adaptive_t1_pct")),
+            "last_target_hit": int(buy.get("last_target_hit") or 0),
+            "partial_scaled_out": bool(buy.get("partial_scaled_out")),
+            "targets": {"t1": levels.get("t1") or {}, "t2": levels.get("t2") or {}, "t3": levels.get("t3") or {}},
+        })
+    return {"positions": out, "count": len(out)}
+
+
 @router.get("/apm-history")
 async def apm_decisions(limit: int = 30):
     from app.db.mongodb import get_db

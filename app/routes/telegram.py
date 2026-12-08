@@ -176,30 +176,7 @@ async def telegram_test_chart():
 
 @router.api_route("/force-brackets", methods=["GET", "POST"])
 async def force_brackets():
-    """Replace open sells with one OCO (stop + target) per long position."""
-    import asyncio
-    from app.services.alpaca_trader import (
-        get_positions, get_orders, alpaca_request, ALPACA_BASE, place_long_oco,
-    )
-    positions = await get_positions() or []
-    placed = []
-    for pos in positions:
-        symbol = pos.get("symbol")
-        raw_qty = float(pos.get("qty") or 0)
-        if not symbol or raw_qty <= 0:
-            continue
-        entry = float(pos.get("avg_entry_price") or 0)
-        if entry <= 0 or int(raw_qty) < 1:
-            placed.append({"symbol": symbol, "error": "qty < 1"})
-            continue
-        sl = round(entry * 0.94, 2)
-        tp = round(entry * 1.08, 2)
-        open_orders = await get_orders(status="open", limit=100) or []
-        for o in open_orders:
-            if o.get("symbol") == symbol and o.get("id"):
-                await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, o.get("id")))
-        await asyncio.sleep(0.6)
-        res = await place_long_oco(symbol, raw_qty, tp, sl)
-        placed.append({"symbol": symbol, "qty": int(raw_qty), "sl": sl, "tp": tp, **res})
-    return {"placed": placed, "count": len(placed)}
+    """Fractional day stop on the full qty. Keeps the existing stop price and restores T1/T2/T3."""
+    from app.services.alpaca_trader import sync_fractional_stops
+    return await sync_fractional_stops()
 

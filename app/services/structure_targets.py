@@ -83,3 +83,48 @@ def rr_decision(entry: float, price: float, stop: float, t1: float, t2: float) -
     if rem_t1 < 0.3 and r_now > 0.5:
         return {"action": "tighten", "reason": "near_t1", "r_now": round(r_now, 2)}
     return {"action": "hold", "reason": "room_left", "r_now": round(r_now, 2), "rem_t1": round(rem_t1, 2), "rem_t2": round(rem_t2, 2)}
+
+
+def scale_levels(entry: float, target: float = 0, buy: dict = None, current: float = 0) -> dict:
+    """T1/T2/T3 at 40/70/100 of the Alpha target, else +6/+12/+25. Sizes 30/30/25."""
+    buy = buy or {}
+    entry = _f(entry)
+    target = _f(target or buy.get("target"))
+    current = _f(current)
+    if entry <= 0:
+        return {"t1": {}, "t2": {}, "t3": {}}
+    if buy.get("adaptive_t1_pct"):
+        pcts = (
+            _f(buy.get("adaptive_t1_pct"), 6),
+            _f(buy.get("adaptive_t2_pct"), 12),
+            _f(buy.get("adaptive_t3_pct"), 25),
+        )
+        source = "adaptive"
+    elif target > entry:
+        dist = max(2.0, min(40.0, (target - entry) / entry * 100))
+        pcts = (round(dist * 0.40, 2), round(dist * 0.70, 2), round(dist, 2))
+        source = "alpha_target"
+    else:
+        pcts = (6.0, 12.0, 25.0)
+        source = "default_scale"
+    sizes = (30, 30, 25)
+    out = {"source": source}
+    for key, pct, size in zip(("t1", "t2", "t3"), pcts, sizes):
+        price = round(entry * (1 + pct / 100), 2)
+        span = price - entry
+        progress = 0.0
+        if span > 0 and current > 0:
+            progress = max(0.0, min(100.0, (current - entry) / span * 100))
+        reached = current >= price if current > 0 else False
+        distance_pct = round((price - current) / current * 100, 2) if current > 0 else pct
+        out[key] = {
+            "price": price,
+            "target_price": price,
+            "pct": round(pct, 2),
+            "size_pct": size,
+            "progress": round(progress, 1),
+            "reached": reached,
+            "distance_pct": distance_pct,
+        }
+    return out
+

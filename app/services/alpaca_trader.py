@@ -309,55 +309,163 @@ async def place_brackets_after_fill(symbol: str, qty: float, take_profit: float,
     """
     result = {"stop_loss_order": None, "take_profit_order": None, "errors": []}
     
-    qty_str = str(round(qty, 4))
-    tif = "day" if qty != int(qty) else time_in_force
-    
-    # 1. STOP LOSS
+    qty_str = str(round(abs(qty), 4))
+
     try:
         sl_payload = {
             "symbol": symbol,
             "qty": qty_str,
             "side": "sell",
             "type": "stop",
-            "time_in_force": time_in_force,
+            "time_in_force": "day",
             "stop_price": str(round(stop_loss, 2)),
         }
         sl_result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=sl_payload)
         if sl_result:
             result["stop_loss_order"] = sl_result
-            print(f"    🛡️  SL placed {symbol}: qty={qty_str} @ ${stop_loss:.2f}")
+            print(f"    SL fractional day {symbol}: qty={qty_str} @ ${stop_loss:.2f}")
         else:
             result["errors"].append("SL order failed")
     except Exception as e:
         result["errors"].append(f"SL: {str(e)}")
-        print(f"    ❌ SL error {symbol}: {e}")
-    
-    # 2. TAKE PROFIT
-    try:
-        tp_payload = {
-            "symbol": symbol,
-            "qty": qty_str,
-            "side": "sell",
-            "type": "limit",
-            "time_in_force": time_in_force,
-            "limit_price": str(round(take_profit, 2)),
-        }
-        tp_result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=tp_payload)
-        if tp_result:
-            result["take_profit_order"] = tp_result
-            print(f"    🎯 TP placed {symbol}: qty={qty_str} @ ${take_profit:.2f}")
-        else:
-            result["errors"].append("TP order failed")
-    except Exception as e:
-        result["errors"].append(f"TP: {str(e)}")
-        print(f"    ❌ TP error {symbol}: {e}")
-    
+        print(f"    SL error {symbol}: {e}")
+
+    # T1/T2/T3 restano nell'APM (30/30/25). Un limit sulla stessa qty blocca lo stop.
+    result["take_profit_order"] = None
     return result
 
 
-# ============================================
-# OCO Order (legacy — mantenuto per retrocompat, ma NON usato col fractional)
-# ============================================
+async def sync_fractional_stops():
+    """Day stop on the full fractional qty. Keeps the existing stop price. Does not touch a stop that already matches."""
+    import asyncio
+    from app.services.structure_targets import scale_levels
+
+    positions = await get_positions() or []
+    orders = await get_orders(status="open", limit=200) or []
+    db = get_db()
+    by_symbol = {}
+    for order in orders:
+        by_symbol.setdefault(order.get("symbol"), []).append(order)
+
+    placed = []
+    for pos in positions:
+        symbol = pos.get("symbol")
+        raw_qty = float(pos.get("qty") or 0)
+        if not symbol or raw_qty <= 0:
+            continue
+        entry = float(pos.get("avg_entry_price") or 0)
+        current = float(pos.get("current_price") or 0)
+        qty = round(abs(raw_qty), 4)
+        buy = await db.trade_history.find_one(
+            {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
+            sort=[("date", -1)],
+        )
+        trailing = await db.trailing_stops.find_one({"ticker": symbol})
+        db_stop = float((buy or {}).get("stop_loss") or 0)
+        trail = float((trailing or {}).get("stop_price") or 0)
+        open_orders = by_symbol.get(symbol, [])
+        live_stops = [o for o in open_orders if o.get("type") in ("stop", "stop_limit")]
+        live_stop = float(live_stops[0].get("stop_price") or 0) if live_stops else 0
+        stop_price = db_stop or trail or live_stop
+        source = "db" if db_stop else ("trail" if trail else ("live" if live_stop else "default"))
+        if stop_price <= 0 and entry > 0:
+            stop_price = round(entry * 0.94, 2)
+            source = "default"
+        if stop_price <= 0:
+            placed.append({"symbol": symbol, "ok": False, "error": "no stop price"})
+            continue
+        stop_price = round(stop_price, 2)
+
+        matching = False
+        for order in live_stops:
+            try:
+                same_qty = abs(float(order.get("qty") or 0) - qty) < 0.001
+                same_px = abs(float(order.get("stop_price") or 0) - stop_price) < 0.02
+            except (TypeError, ValueError):
+                same_qty = same_px = False
+            if same_qty and same_px and order.get("time_in_force") == "day":
+                matching = True
+                break
+        levels = scale_levels(entry, (buy or {}).get("target") or 0, buy, current)
+        if not matching:
+            remembered = None
+            if live_stops:
+                remembered = {
+                    "qty": live_stops[0].get("qty"),
+                    "stop_price": live_stops[0].get("stop_price"),
+                    "time_in_force": live_stops[0].get("time_in_force") or "day",
+                }
+            for order in open_orders:
+                if order.get("id"):
+                    await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, order["id"]))
+            await asyncio.sleep(0.6)
+            global LAST_ALPACA_ERROR
+            LAST_ALPACA_ERROR = None
+            created = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                "symbol": symbol,
+                "qty": str(qty),
+                "side": "sell",
+                "type": "stop",
+                "time_in_force": "day",
+                "stop_price": str(stop_price),
+            })
+            if not created and remembered and remembered.get("qty") and remembered.get("stop_price"):
+                await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                    "symbol": symbol,
+                    "qty": str(remembered["qty"]),
+                    "side": "sell",
+                    "type": "stop",
+                    "time_in_force": remembered["time_in_force"],
+                    "stop_price": str(remembered["stop_price"]),
+                })
+                placed.append({"symbol": symbol, "ok": False, "error": LAST_ALPACA_ERROR, "restored": True})
+                continue
+            if not created:
+                placed.append({"symbol": symbol, "ok": False, "error": LAST_ALPACA_ERROR})
+                continue
+
+        t3 = (levels.get("t3") or {}).get("price") or 0
+        if buy:
+            updates = {}
+            if not db_stop:
+                updates["stop_loss"] = stop_price
+            if not buy.get("target") and t3:
+                updates["target"] = t3
+            if not buy.get("adaptive_t1_pct") and levels.get("t1"):
+                updates["adaptive_t1_pct"] = levels["t1"]["pct"]
+                updates["adaptive_t2_pct"] = levels["t2"]["pct"]
+                updates["adaptive_t3_pct"] = levels["t3"]["pct"]
+            if updates:
+                await db.trade_history.update_one({"_id": buy["_id"]}, {"$set": updates})
+        else:
+            await db.trade_history.insert_one({
+                "ticker": symbol,
+                "side": "buy",
+                "entry_price": entry,
+                "shares": qty,
+                "stop_loss": stop_price,
+                "target": t3,
+                "adaptive_t1_pct": (levels.get("t1") or {}).get("pct"),
+                "adaptive_t2_pct": (levels.get("t2") or {}).get("pct"),
+                "adaptive_t3_pct": (levels.get("t3") or {}).get("pct"),
+                "setup_type": "adopted",
+                "confluence": 0,
+                "sell_linked": False,
+                "date": datetime.utcnow(),
+                "source": "fractional_stop_repair",
+            })
+        placed.append({
+            "symbol": symbol,
+            "ok": True,
+            "qty": qty,
+            "stop": stop_price,
+            "source": source,
+            "replaced": not matching,
+            "t1": (levels.get("t1") or {}).get("price"),
+            "t2": (levels.get("t2") or {}).get("price"),
+            "t3": t3,
+        })
+    return {"placed": placed, "count": len(placed)}
 
 
 async def place_long_oco(symbol: str, qty: float, take_profit: float, stop_loss: float):

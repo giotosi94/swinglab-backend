@@ -115,41 +115,12 @@ class Executor(BaseAgent):
 
 
     async def _ensure_brackets(self, positions: list):
-        """Place SL/TP on open positions that have none."""
-        from app.services.alpaca_trader import get_orders, place_brackets_after_fill
+        """Fractional day stop on the full qty. T1/T2/T3 stay with the APM."""
         try:
-            orders = await get_orders(status="open", limit=100) or []
-        except Exception:
-            orders = []
-        symbols_with_sl = {o.get("symbol") for o in orders if o.get("type") in ("stop", "stop_limit")}
-        for pos in positions:
-            symbol = pos.get("symbol")
-            if not symbol or symbol in symbols_with_sl:
-                continue
-            raw_qty = float(pos.get("qty") or 0)
-            qty = abs(raw_qty)
-            entry = float(pos.get("avg_entry_price") or 0)
-            if qty <= 0 or entry <= 0:
-                continue
-            is_short = raw_qty < 0
-            if is_short:
-                sl = round(entry * 1.06, 2)
-                tp = round(entry * 0.92, 2)
-                try:
-                    from app.services.alpaca_trader import place_short_brackets_after_fill
-                    await place_short_brackets_after_fill(symbol, qty, tp, sl)
-                    print(f"  short brackets {symbol} sl={sl} tp={tp}")
-                except Exception as e:
-                    print(f"  short bracket error {symbol}: {e}")
-            else:
-                sl = round(entry * 0.94, 2)
-                tp = round(entry * 1.08, 2)
-                try:
-                    from app.services.alpaca_trader import place_long_oco
-                    res = await place_long_oco(symbol, qty, tp, sl)
-                    print(f"  brackets {symbol} {res}")
-                except Exception as e:
-                    print(f"  bracket error {symbol}: {e}")
+            from app.services.alpaca_trader import sync_fractional_stops
+            await sync_fractional_stops()
+        except Exception as e:
+            print(f"  fractional stop sync error: {e}")
 
     async def _reconcile_pending(self, db) -> dict:
         """Riconcilia ordini pending dalla pipeline precedente."""
