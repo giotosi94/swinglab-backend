@@ -30,7 +30,7 @@ async def alpaca_request(method, url, json=None):
             return r.json() if r.text else {}
         else:
             print("Alpaca error {}: {}".format(r.status_code, r.text[:200]))
-            return None
+            return {"_error": r.status_code, "_text": r.text[:300]}
 
 
 # ============================================
