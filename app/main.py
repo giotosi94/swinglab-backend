@@ -68,6 +68,12 @@ async def _positions_tick_loop():
                     f"positions={result.get('positions')} "
                     f"errors={result.get('errors')}"
                 )
+                # Full pipeline (Alpha + Executor) every tick when open
+                try:
+                    pipe = await orch.run()
+                    print(f"[SCHEDULER] pipeline status={pipe.get('status')} errors={pipe.get('errors')}")
+                except Exception as pipe_err:
+                    print(f"[SCHEDULER] pipeline error: {pipe_err}")
             else:
                 print(f"[SCHEDULER] skip APM session={session.get('session')}")
         except Exception as e:
