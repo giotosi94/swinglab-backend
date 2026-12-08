@@ -47,7 +47,7 @@ class Executor(BaseAgent):
             "adopt_orphan_positions": True,
         }
 
-    def is_market_open() -> dict:
+    def is_market_open(self) -> dict:
         """23/5 session (RTH + extended + overnight). See session_utils."""
         from app.services.session_utils import get_market_session
         return get_market_session()
