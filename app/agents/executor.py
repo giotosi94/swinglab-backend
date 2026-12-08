@@ -289,8 +289,10 @@ class Executor(BaseAgent):
         return result
 
     async def _execute_sell(self, trade: dict) -> dict:
-        """Chiude posizione (totale o parziale)."""
+        """Chiude posizione (totale o parziale). SPY è la gamba del crash deploy."""
         symbol = trade.get("ticker") or trade.get("symbol")
+        if symbol == "SPY":
+            return {"symbol": symbol, "side": "sell", "success": False, "error": "crash_deploy_hold"}
         qty = trade.get("qty")
         result = {"symbol": symbol, "side": "sell", "success": False}
 
@@ -325,6 +327,8 @@ class Executor(BaseAgent):
 
         for pos in positions:
             symbol = pos.get("symbol")
+            if symbol == "SPY":
+                continue
             qty = float(pos.get("qty", 0) or 0)
             entry = float(pos.get("avg_entry_price", 0) or 0)
             current = float(pos.get("current_price") or pos.get("market_value", 0) / max(qty, 1e-9) or 0)
@@ -414,6 +418,14 @@ class Executor(BaseAgent):
                 res = await self._execute_buy(buy, params)
                 if res.get("success"):
                     executed_buys.append(res)
+                    channel = str(buy.get("channel") or "ALPHA").upper()
+                    await db.trade_history.update_one(
+                        {"ticker": res.get("symbol"), "side": "buy", "sell_linked": {"$ne": True}},
+                        {"$set": {
+                            "channel": channel,
+                            "setup_type": buy.get("setup_type") or "unknown",
+                        }},
+                    )
                     if params.get("notify_on_fill") and res.get("status") == "filled":
                         await send_telegram(
                             f"🟢 BUY {res.get('symbol')} qty={res.get('filled_qty')} @ ${res.get('filled_avg_price', 0):.2f}"

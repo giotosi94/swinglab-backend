@@ -245,7 +245,7 @@ async def apm_position_targets():
     """T1/T2/T3 scale-out 30/30/25 for each open position."""
     from app.db.mongodb import get_db
     from app.services.alpaca_trader import get_positions
-    from app.services.structure_targets import scale_levels, structural_ladder
+    from app.services.structure_targets import scale_levels, structural_ladder, position_strategy
 
     db = get_db()
     positions = await get_positions() or []
@@ -267,6 +267,25 @@ async def apm_position_targets():
         trail = float((trailing or {}).get("stop_price") or 0)
         if trail > stop:
             stop = trail
+        strategy = position_strategy(symbol, buy)
+        if symbol == "SPY":
+            out.append({
+                "ticker": symbol,
+                "entry_price": round(entry, 2),
+                "current_price": round(current, 2),
+                "pnl_pct": round(pnl_pct, 2),
+                "qty": qty,
+                "stop_loss": 0,
+                "original_target": 0,
+                "setup_type": "crash_deploy",
+                "strategy": strategy,
+                "confluence": 0,
+                "is_adaptive": False,
+                "last_target_hit": 0,
+                "partial_scaled_out": False,
+                "targets": {},
+            })
+            continue
         doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
         ladder = structural_ladder((doc or {}).get("bars") or [], current, entry)
         if ladder.get("source") != "structure":
@@ -282,6 +301,7 @@ async def apm_position_targets():
             "stop_loss": round(stop, 2),
             "original_target": finale,
             "setup_type": buy.get("setup_type") or "unknown",
+            "strategy": strategy,
             "confluence": buy.get("confluence") or 0,
             "is_adaptive": ladder.get("source") == "structure",
             "last_target_hit": int(buy.get("last_target_hit") or 0),

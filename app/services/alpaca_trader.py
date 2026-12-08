@@ -353,6 +353,12 @@ async def sync_fractional_stops():
         raw_qty = float(pos.get("qty") or 0)
         if not symbol or raw_qty <= 0:
             continue
+        if symbol == "SPY":
+            for order in by_symbol.get(symbol, []):
+                if order.get("side") == "sell" and order.get("id"):
+                    await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, order["id"]))
+            placed.append({"symbol": "SPY", "ok": True, "mode": "unmanaged"})
+            continue
         entry = float(pos.get("avg_entry_price") or 0)
         current = float(pos.get("current_price") or 0)
         qty = round(abs(raw_qty), 4)

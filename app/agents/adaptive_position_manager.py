@@ -39,7 +39,7 @@ class AdaptivePositionManager(BaseAgent):
             entry_price = float(pos.get("avg_entry_price", 0) or 0)
             current_price = float(pos.get("current_price", 0) or 0)
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
-            if not symbol or entry_price <= 0:
+            if not symbol or entry_price <= 0 or symbol == "SPY":
                 continue
             # Structure RR check
             stop = float(pos.get("stop_loss") or entry_price * 0.92)
@@ -131,7 +131,7 @@ class AdaptivePositionManager(BaseAgent):
             current_price = float(pos.get("current_price", 0) or 0)
             entry_price = float(pos.get("avg_entry_price", 0) or 0)
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
-            if not symbol or entry_price <= 0:
+            if not symbol or entry_price <= 0 or symbol == "SPY":
                 continue
 
             decision = "HOLD"

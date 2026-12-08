@@ -6,6 +6,31 @@ T3 = range high or Fib 1.0
 ATR is fallback and cap.
 """
 
+def position_strategy(symbol: str, buy: dict = None) -> str:
+    """Which book opened the position. SPY is the crash-deploy hold."""
+    if (symbol or "").upper() == "SPY":
+        return "CRASH DEPLOY"
+    buy = buy or {}
+    channel = str(buy.get("channel") or "").upper()
+    if channel in ("MAX", "ALPHA", "TREND", "SHORT"):
+        return channel
+    setup = str(buy.get("setup_type") or "").lower()
+    if setup.startswith("max"):
+        return "MAX"
+    if setup.startswith("trend"):
+        return "TREND"
+    if "short" in setup:
+        return "SHORT"
+    agent = str(buy.get("agent") or "").lower()
+    if "max" in agent:
+        return "MAX"
+    if "alpha" in agent:
+        return "ALPHA"
+    if setup and setup not in ("unknown", "neutral", ""):
+        return "ALPHA"
+    return ""
+
+
 def _f(value, default=0.0):
     try:
         return float(value or default)
