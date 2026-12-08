@@ -1318,14 +1318,27 @@ class AlphaStrategist(BaseAgent):
             upsert=True,
         )
         
-        # Send ARMED charts (max 2 per cycle)
+        # One chart per plan. The same ARM is not sent again.
         try:
             from app.services.chart_print import render_chart, build_caption
             from app.services.telegram_bot import send_telegram_photo
             db = get_db()
             sent = 0
+            seeded = await db.agent_state.find_one({"_id": "telegram_arm_seed"})
             for c in max_live_candidates:
-                if sent >= 2 or c.get("max_plan_status") not in ("ARMED", "TRIGGERED") and c.get("status") not in ("ARMED", "TRIGGERED"):
+                status = c.get("max_plan_status") or c.get("status")
+                if status not in ("ARMED", "TRIGGERED"):
+                    continue
+                trigger = round(float(c.get("max_trigger_price") or c.get("price") or 0), 2)
+                key = f"{c['ticker']}:{status}:{trigger}"
+                if not seeded:
+                    await db.telegram_alerts.update_one(
+                        {"_id": key},
+                        {"$set": {"ticker": c["ticker"], "status": status, "trigger": trigger, "sent_at": datetime.utcnow(), "seeded": True}},
+                        upsert=True,
+                    )
+                    continue
+                if sent >= 2 or await db.telegram_alerts.find_one({"_id": key}):
                     continue
                 doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
@@ -1333,13 +1346,27 @@ class AlphaStrategist(BaseAgent):
                 img, poc = render_chart(c["ticker"], bars, levels)
                 if poc:
                     levels["poc"] = poc
-                if img:
-                    markup = {"inline_keyboard": [[
-                        {"text": "Compra ora", "callback_data": f"buy_now:{c['ticker']}"},
-                        {"text": "Aspetta trigger", "callback_data": f"wait:{c['ticker']}"},
-                    ]]}
-                    await send_telegram_photo(img, build_caption(c["ticker"], levels, c.get("rebound_quality"), "ARMED"), markup)
-                    sent += 1
+                if not img:
+                    continue
+                markup = {"inline_keyboard": [[
+                    {"text": "Compra ora", "callback_data": f"buy_now:{c['ticker']}"},
+                    {"text": "Aspetta trigger", "callback_data": f"wait:{c['ticker']}"},
+                ]]}
+                ok = await send_telegram_photo(img, build_caption(c["ticker"], levels, c.get("rebound_quality"), status), markup)
+                if not ok:
+                    continue
+                await db.telegram_alerts.update_one(
+                    {"_id": key},
+                    {"$set": {"ticker": c["ticker"], "status": status, "trigger": trigger, "sent_at": datetime.utcnow()}},
+                    upsert=True,
+                )
+                sent += 1
+            if not seeded:
+                await db.agent_state.update_one(
+                    {"_id": "telegram_arm_seed"},
+                    {"$set": {"at": datetime.utcnow()}},
+                    upsert=True,
+                )
         except Exception as e:
             print(f"armed chart error: {e}")
 
