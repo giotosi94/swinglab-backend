@@ -719,14 +719,15 @@ async def positions_detail():
             effective_stop = 0
             target = 0
         else:
-            bars_doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
-            ladder = structural_ladder((bars_doc or {}).get("bars") or [], current_price, entry_price, side)
-            if ladder.get("source") == "structure":
-                for key in ("moon", "t3", "t2", "t1"):
-                    level = (ladder.get(key) or {}).get("price") or 0
-                    if level:
-                        target = level
-                        break
+            if strategy in ("MAX", "SHORT"):
+                bars_doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
+                ladder = structural_ladder((bars_doc or {}).get("bars") or [], current_price, entry_price, side)
+                if ladder.get("source") == "structure":
+                    for key in ("moon", "t3", "t2", "t1"):
+                        level = (ladder.get(key) or {}).get("price") or 0
+                        if level:
+                            target = level
+                            break
 
         stop_distance_pct = 0
         target_distance_pct = 0

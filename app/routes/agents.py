@@ -289,10 +289,17 @@ async def apm_position_targets():
             })
             continue
         doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
-        ladder = structural_ladder((doc or {}).get("bars") or [], current, entry, side)
+        use_chart = strategy in ("MAX", "SHORT")
+        ladder = structural_ladder((doc or {}).get("bars") or [], current, entry, side) if use_chart else {"source": "none"}
         if ladder.get("source") != "structure":
             ladder = scale_levels(entry, buy.get("target") or 0, buy, current)
         targets = {key: ladder.get(key) or {} for key in ("t1", "t2", "t3", "moon")}
+        hit = int(buy.get("last_target_hit") or 0)
+        for index, key in enumerate(("t1", "t2", "t3", "moon"), start=1):
+            slot = targets.get(key) or {}
+            if slot:
+                slot["taken"] = hit >= index
+                slot.pop("label", None)
         finale = (targets.get("moon") or targets.get("t3") or {}).get("price") or float(buy.get("target") or 0)
         out.append({
             "ticker": symbol,
