@@ -90,7 +90,8 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     peak = highs.max()
     dd_pct = (closes[-1] - peak) / peak * 100 if peak > 0 else 0
     hell = "INFERNO" if dd_pct < -40 else "DRAWDOWN" if dd_pct < -20 else "OK"
-    ax.set_title(f"{ticker} · 1D · {date_range} · {hell} {dd_pct:.0f}%", color="white", fontsize=10, loc="left")
+    title_color = "#ef4444" if hell == "INFERNO" else "#f59e0b" if hell == "DRAWDOWN" else "white"
+    ax.set_title(f"{ticker} · 1D · {date_range} · {hell} {dd_pct:.0f}%", color=title_color, fontsize=10, loc="left")
     ax.axhline(peak, color="#64748b", linestyle=":", linewidth=0.6, alpha=0.5)
     ax.text(0, peak, f" peak {peak:.1f}", color="#64748b", fontsize=6, va="center")
     ax.tick_params(colors="#94a3b8", labelsize=7)
@@ -103,7 +104,12 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     fig.tight_layout()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
-    return buf.getvalue()
+    poc_val = None
+    try:
+        poc_val = poc
+    except Exception:
+        pass
+    return buf.getvalue(), poc_val
 
 
 def build_caption(ticker: str, levels: dict, quality: str, status: str) -> str:

@@ -161,7 +161,9 @@ async def telegram_test_chart():
         return {"success": False, "error": "no bars in stock_bars or assets"}
     last_close = float(bars[-1].get("close") or bars[-1].get("c") or 44)
     levels = {"entry": round(last_close, 2), "stop": round(last_close * 0.94, 2), "t1": round(last_close * 1.08, 2), "t2": round(last_close * 1.15, 2)}
-    img = render_chart("BSX", bars, levels)
+    img, poc = render_chart("BSX", bars, levels)
+    if poc:
+        levels["poc"] = poc
     if not img:
         return {"success": False, "error": "render failed"}
     markup = {"inline_keyboard": [[

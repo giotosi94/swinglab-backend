@@ -1330,7 +1330,9 @@ class AlphaStrategist(BaseAgent):
                 doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
                 levels = {"entry": c.get("price"), "stop": c.get("stop_loss"), "t1": c.get("target_price"), "t2": c.get("target_t2")}
-                img = render_chart(c["ticker"], bars, levels)
+                img, poc = render_chart(c["ticker"], bars, levels)
+                if poc:
+                    levels["poc"] = poc
                 if img:
                     markup = {"inline_keyboard": [[
                         {"text": "Compra ora", "callback_data": f"buy_now:{c['ticker']}"},
