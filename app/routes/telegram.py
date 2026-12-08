@@ -197,13 +197,13 @@ async def force_brackets():
             whole_qty = str(int(qty))
             if int(qty) <= 0:
                 placed.append({"symbol": symbol, "error": "qty < 1"}); continue
-            sl_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
-                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "stop",
-                "time_in_force": "day", "stop_price": str(sl),
-            })
             tp_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
                 "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "limit",
                 "time_in_force": "day", "limit_price": str(tp),
+            })
+            sl_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "stop",
+                "time_in_force": "day", "stop_price": str(sl),
             })
             placed.append({"symbol": symbol, "qty": whole_qty, "sl": sl, "tp": tp, "sl_res": str(sl_res)[:100], "tp_res": str(tp_res)[:100]})
         except Exception as e:
