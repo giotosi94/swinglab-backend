@@ -193,8 +193,12 @@ async def force_brackets():
         sl = round(entry * 0.94, 2)
         tp = round(entry * 1.08, 2)
         try:
-            result = await place_brackets_after_fill(symbol, qty, tp, sl)
-            placed.append({"symbol": symbol, "sl": sl, "tp": tp, "errors": result.get("errors")})
+            from app.services.alpaca_trader import alpaca_request, ALPACA_BASE
+            test = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                "symbol": symbol, "qty": str(round(qty, 4)), "side": "sell", "type": "stop",
+                "time_in_force": "gtc", "stop_price": str(sl),
+            })
+            placed.append({"symbol": symbol, "sl": sl, "tp": tp, "result": str(test)[:200]})
         except Exception as e:
             placed.append({"symbol": symbol, "error": str(e)})
     return {"placed": placed, "count": len(placed)}
