@@ -140,43 +140,51 @@ async def build_max_outcome_section(compact=True):
         if c.get("shadow_action") == "WOULD_ARM" or c.get("plan_status") in ("ARMED", "TRIGGERED")
     ][:5]
 
-    lines = []
-    lines.append("<b>📐 Max Strategy</b>")
-    lines.append(f"Regime: <b>{regime}</b> · live: {'ON' if live else 'SHADOW'}")
-    lines.append(f"Ver: {version}")
-    lines.append("")
-    lines.append("<b>Shadow azioni</b>")
-    lines.append(
-        f"ARM {action_counts.get('WOULD_ARM', 0)} · "
-        f"BUY {action_counts.get('WOULD_BUY', 0)} · "
-        f"WAIT {action_counts.get('WOULD_WAIT', 0)} · "
-        f"REJECT {action_counts.get('WOULD_REJECT', 0)}"
-    )
-    if status_counts:
-        lines.append(
-            f"Piani shadow: ARMED {status_counts.get('ARMED', 0)} · "
-            f"TRIGGERED {status_counts.get('TRIGGERED', 0)} · "
-            f"WAIT {status_counts.get('WAIT_RETEST', 0)}"
-        )
-    lines.append("")
-    lines.append("<b>Lifecycle piani</b>")
-    lines.append(f"Totali {total_plans} · attivi {active_plans} · triggered {triggered_plans}")
-    if plan_states:
-        top_states = sorted(plan_states.items(), key=lambda x: -x[1])[:6]
-        lines.append(" · ".join(f"{k} {v}" for k, v in top_states))
+    memory = await db.agent_memory_alpha_strategist.find_one({"_id": "params"}) or {}
+    live = bool(memory.get("max_live_enabled", live))
 
-    if triggered_plans:
-        lines.append("")
-        lines.append("<b>Outcome (piani triggered)</b>")
+    now_labels = {
+        "ARMED": "in attesa del trigger",
+        "TRIGGERED": "con il trigger toccato",
+        "CONFIRMED_4H": "confermati",
+        "CONFIRMED_DAILY": "confermati sul daily",
+        "WAIT_RETEST": "in attesa del retest",
+    }
+    done_labels = {
+        "SUPERSEDED": "sostituiti da un piano nuovo",
+        "CLOSED": "chiusi",
+        "INVALIDATED": "rotti prima dell'ingresso",
+        "EXPIRED": "scaduti",
+    }
+
+    lines = ["<b>Max</b>"]
+    lines.append(
+        f"Regime {regime}. "
+        + ("Compra davvero." if live else "Solo osserva: non manda ordini.")
+    )
+    lines.append(
+        "Oggi sui titoli guardati: "
+        f"{action_counts.get('WOULD_ARM', 0)} pronti da armare, "
+        f"{action_counts.get('WOULD_BUY', 0)} da comprare subito, "
+        f"{action_counts.get('WOULD_WAIT', 0)} in attesa, "
+        f"{action_counts.get('WOULD_REJECT', 0)} scartati."
+    )
+    open_bits = [f"{plan_states.get(key, 0)} {label}" for key, label in now_labels.items() if plan_states.get(key)]
+    done_bits = [f"{plan_states.get(key, 0)} {label}" for key, label in done_labels.items() if plan_states.get(key)]
+    if open_bits:
+        lines.append("Piani aperti: " + ", ".join(open_bits) + ".")
+    if done_bits:
+        lines.append("Piani già finiti: " + ", ".join(done_bits) + ".")
+    if avg_mfe is not None or avg_r5 is not None:
+        bits = []
         if avg_mfe is not None:
-            lines.append(f"MFE medio: {avg_mfe:+.2f}%")
+            bits.append(f"il miglior allungo medio è {avg_mfe:+.1f}%")
         if avg_mae is not None:
-            lines.append(f"MAE medio: {avg_mae:+.2f}%")
+            bits.append(f"la peggior escursione {avg_mae:+.1f}%")
         if avg_r5 is not None:
-            wr = f" · WR {win_rate_5d}%" if win_rate_5d is not None else ""
-            lines.append(f"Return 5g: {avg_r5:+.2f}%{wr}")
-        if avg_r10 is not None:
-            lines.append(f"Return 10g: {avg_r10:+.2f}%")
+            wr = f", {win_rate_5d:.0f} su 100 in guadagno" if win_rate_5d is not None else ""
+            bits.append(f"a 5 giorni {avg_r5:+.1f}%{wr}")
+        lines.append("Sui piani che sono partiti, " + ", ".join(bits) + ".")
 
     if armed and not compact:
         lines.append("")
@@ -276,14 +284,14 @@ async def send_evening_report():
     alpaca_state = await db.auto_trader.find_one({"_id": "alpaca_state"})
     equity = alpaca_state.get("equity", 0) if alpaca_state else 0
 
-    msg = "<b>🌙 SwingLab Evening Report</b>\n\n"
-    msg += f"<b>Equity:</b> ${equity:,.2f}\n"
-    msg += f"<b>Today:</b> {len(buys_today)} buys, {len(sells_today)} sells\n"
+    msg = "<b>Report della sera</b>\n\n"
+    msg += f"Capitale ${equity:,.2f}\n"
+    msg += f"Oggi: {len(buys_today)} acquisti, {len(sells_today)} vendite\n"
 
     if sells_today:
         total_pnl = sum(t.get("pnl_pct", 0) for t in sells_today)
         wins = sum(1 for t in sells_today if t.get("pnl_pct", 0) > 0)
-        msg += f"\n<b>Closed:</b>\n"
+        msg += f"\n<b>Chiusi oggi</b>\n"
         for t in sells_today:
             emoji = "🟢" if t.get("pnl_pct", 0) > 0 else "🔴"
             ticker = t.get("ticker", "")
@@ -291,7 +299,7 @@ async def send_evening_report():
         msg += f"\n<b>Day P&L:</b> {total_pnl:+.1f}% | {wins}/{len(sells_today)} wins\n"
 
     if buys_today:
-        msg += f"\n<b>New Positions:</b>\n"
+        msg += f"\n<b>Comprati oggi</b>\n"
         for t in buys_today:
             ticker = t.get("ticker", "")
             msg += f"  🟡 {ticker} ({get_stock_name(ticker)}) {t.get('shares', 0)} shares @ ${t.get('entry_price', 0):.2f}\n"
