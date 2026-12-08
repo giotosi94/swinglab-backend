@@ -159,8 +159,17 @@ async def telegram_test_chart():
         bars = (doc2 or {}).get("bars") or []
     if not bars:
         return {"success": False, "error": "no bars in stock_bars or assets"}
-    last_close = float(bars[-1].get("close") or bars[-1].get("c") or 44)
-    levels = {"entry": round(last_close, 2), "stop": round(last_close * 0.94, 2), "t1": round(last_close * 1.08, 2), "t2": round(last_close * 1.15, 2)}
+    from app.services.structure_targets import structural_ladder
+    last_close = float(bars[-1].get("close") or bars[-1].get("c") or 0)
+    ladder = structural_ladder(bars, last_close, last_close, "long")
+    levels = {
+        "entry": {"price": round(last_close, 2), "label": "Entry"},
+        "stop": {"price": round(last_close * 0.94, 2), "label": "Stop"},
+    }
+    for key in ("t1", "t2", "t3", "moon"):
+        slot = ladder.get(key) or {}
+        if slot.get("price"):
+            levels[key] = slot
     img, poc = render_chart("BSX", bars, levels)
     if poc:
         levels["poc"] = poc

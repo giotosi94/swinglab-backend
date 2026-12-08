@@ -44,23 +44,17 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
         body_height = abs(closes[i] - opens[i]) or (highs[i] - lows[i]) * 0.05
         ax.add_patch(Rectangle((i - 0.3, body_bottom), 0.6, body_height, color=color))
 
-    # Volume Profile
-    price_min, price_max = lows.min(), highs.max()
+    # Volume profile stays as context. The decision lines are the chart levels.
+    price_min, price_max = float(lows.min()), float(highs.max())
     if price_max > price_min:
-        bins = 18
+        bins = 24
         hist, edges = np.histogram(closes, bins=bins, weights=volumes, range=(price_min, price_max))
         if hist.max() > 0:
-            poc_idx = int(np.argmax(hist))
-            poc = (edges[poc_idx] + edges[poc_idx + 1]) / 2
-            for j, h in enumerate(hist):
+            for j, height in enumerate(hist):
                 y = (edges[j] + edges[j + 1]) / 2
-                width = h / hist.max() * 6
-                color = "#38bdf8" if j == poc_idx else "#1e3a5f"
-                ax.barh(y, width, height=(edges[1] - edges[0]) * 0.75, left=n + 0.5, color=color, alpha=0.75)
-            ax.axhline(poc, color="#38bdf8", linestyle=":", linewidth=0.8, alpha=0.6)
-            ax.text(n + 7, poc, f"POC {poc:.2f}", color="#38bdf8", fontsize=7, va="center")
+                width = height / hist.max() * 6
+                ax.barh(y, width, height=(edges[1] - edges[0]) * 0.7, left=n + 0.5, color="#1e3a5f", alpha=0.75)
 
-    # Compression lines (last 15 bars)
     if n >= 15:
         x = np.arange(n)
         try:
@@ -71,13 +65,35 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
         except Exception:
             pass
 
-    # Strategy levels
-    colors = {"entry": "#22c55e", "stop": "#ef4444", "t1": "#f59e0b", "t2": "#f97316", "t3": "#a855f7"}
-    for name, value in (levels or {}).items():
-        if not value or value <= 0:
+    palette = {
+        "Entry": "#22c55e",
+        "Stop": "#ef4444",
+        "POC": "#38bdf8",
+        "Nodo volume": "#38bdf8",
+        "Chiusura inefficienza": "#f59e0b",
+        "Inefficienza": "#fbbf24",
+        "Minimo precedente": "#a855f7",
+        "Massimo precedente": "#c084fc",
+        "Massimi": "#e2e8f0",
+        "Minimi": "#e2e8f0",
+        "Fib 1.272": "#94a3b8",
+        "Fib 1.618": "#94a3b8",
+    }
+    for name, raw in (levels or {}).items():
+        if isinstance(raw, dict):
+            value = float(raw.get("price") or 0)
+            label = raw.get("label") or name
+        else:
+            try:
+                value = float(raw or 0)
+            except (TypeError, ValueError):
+                continue
+            label = {"entry": "Entry", "stop": "Stop"}.get(name, name.upper())
+        if value <= 0:
             continue
-        ax.axhline(value, color=colors.get(name, "#94a3b8"), linestyle="--", linewidth=0.7, alpha=0.7)
-        ax.text(0, value, f" {name} {value:.2f}", color=colors.get(name, "#94a3b8"), fontsize=6, va="center")
+        color = palette.get(label, "#94a3b8")
+        ax.axhline(value, color=color, linestyle="--" if label != "Entry" else "-", linewidth=0.9, alpha=0.9)
+        ax.text(n + 7, value, f"{label} {value:.2f}", color=color, fontsize=7, va="center")
 
     # Volume
     axv.bar(range(n), volumes, color="#334155", width=0.6)
@@ -98,25 +114,34 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     for spine in list(ax.spines.values()) + list(axv.spines.values()):
         spine.set_color("#1e293b")
     ax.grid(True, color="#1e293b", linewidth=0.4)
-    ax.set_xlim(-1, n + 10)
+    ax.set_xlim(-1, n + 22)
 
     buf = io.BytesIO()
     fig.tight_layout()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
     poc_val = None
-    try:
-        poc_val = poc
-    except Exception:
-        pass
+    for raw in (levels or {}).values():
+        if isinstance(raw, dict) and raw.get("label") == "POC":
+            poc_val = raw.get("price")
+            break
     return buf.getvalue(), poc_val
 
 
 def build_caption(ticker: str, levels: dict, quality: str, status: str) -> str:
-    return (
-        f"<b>{ticker}</b> · {status}\n"
-        f"Quality: {quality or '—'}\n"
-        f"Entry: {levels.get('entry') or '—'} · Stop: {levels.get('stop') or '—'}\n"
-        f"T1: {levels.get('t1') or '—'} · T2: {levels.get('t2') or '—'} · T3: {levels.get('t3') or '—'}\n"
-        f"POC: {levels.get('poc') or '—'}"
-    )
+    def shown(raw):
+        if isinstance(raw, dict):
+            price = raw.get("price")
+            label = raw.get("label") or ""
+            return f"{label} {price}" if price else None
+        return str(raw) if raw else None
+
+    lines = [f"<b>{ticker}</b> · {status}", f"Quality: {quality or '—'}"]
+    entry = shown(levels.get("entry"))
+    stop = shown(levels.get("stop"))
+    lines.append(f"Entry: {entry or '—'} · Stop: {stop or '—'}")
+    for key in ("t1", "t2", "t3", "moon"):
+        text = shown(levels.get(key))
+        if text:
+            lines.append(text)
+    return "\n".join(lines)

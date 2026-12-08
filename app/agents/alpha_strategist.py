@@ -1376,7 +1376,18 @@ class AlphaStrategist(BaseAgent):
                     continue
                 doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
-                levels = {"entry": c.get("price"), "stop": c.get("stop_loss"), "t1": c.get("target_price"), "t2": c.get("target_t2")}
+                from app.services.structure_targets import structural_ladder
+                side = "short" if c.get("channel") == "SHORT" or c.get("side") == "short" else "long"
+                price = float(c.get("price") or 0)
+                ladder = structural_ladder(bars, price, price, side)
+                levels = {
+                    "entry": {"price": price, "label": "Entry"},
+                    "stop": {"price": c.get("stop_loss"), "label": "Stop"},
+                }
+                for key in ("t1", "t2", "t3", "moon"):
+                    slot = ladder.get(key) or {}
+                    if slot.get("price"):
+                        levels[key] = slot
                 img, poc = render_chart(c["ticker"], bars, levels)
                 if poc:
                     levels["poc"] = poc
