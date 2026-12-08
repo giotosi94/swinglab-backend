@@ -30,7 +30,7 @@ async def agents_status():
     return status
 
 
-@router.post("/run")
+@router.api_route("/run", methods=["GET", "POST"])
 async def run_pipeline():
     orch = _get_orch()
     return await orch.run()
