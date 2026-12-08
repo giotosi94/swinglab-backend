@@ -87,7 +87,12 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     first_date = bars[0].get("date") or bars[0].get("t") or ""
     last_date = bars[-1].get("date") or bars[-1].get("t") or ""
     date_range = f"{str(first_date)[:10]} → {str(last_date)[:10]}" if first_date else "daily"
-    ax.set_title(f"{ticker} · Max Strategy · 1D · {date_range}", color="white", fontsize=10, loc="left")
+    peak = highs.max()
+    dd_pct = (closes[-1] - peak) / peak * 100 if peak > 0 else 0
+    hell = "INFERNO" if dd_pct < -40 else "DRAWDOWN" if dd_pct < -20 else "OK"
+    ax.set_title(f"{ticker} · 1D · {date_range} · {hell} {dd_pct:.0f}%", color="white", fontsize=10, loc="left")
+    ax.axhline(peak, color="#64748b", linestyle=":", linewidth=0.6, alpha=0.5)
+    ax.text(0, peak, f" peak {peak:.1f}", color="#64748b", fontsize=6, va="center")
     ax.tick_params(colors="#94a3b8", labelsize=7)
     for spine in list(ax.spines.values()) + list(axv.spines.values()):
         spine.set_color("#1e293b")
