@@ -56,6 +56,24 @@ async def get_brain():
     return await brain.get_full_state()
 
 
+@router.get("/performance")
+async def agents_performance():
+    try:
+        from app.services.agent_performance import get_performance
+        return await get_performance()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@router.api_route("/performance/run", methods=["GET", "POST"])
+async def agents_performance_run(lookback_days: int = 90):
+    try:
+        from app.services.agent_performance import run_performance_job
+        return await run_performance_job(lookback_days=lookback_days)
+    except Exception as e:
+        return {"error": str(e), "type": type(e).__name__}
+
+
 @router.post("/professional-report")
 async def professional_report(force: bool = False):
     from app.services.professional_report import generate_and_save_if_needed
@@ -302,14 +320,3 @@ async def apm_force_run():
     except Exception as e:
         return {"status": "error", "error": str(e)}
 
-
-@router.get("/performance")
-async def agents_performance():
-    from app.services.agent_performance import get_performance
-    return await get_performance()
-
-
-@router.api_route("/performance/run", methods=["GET", "POST"])
-async def agents_performance_run(lookback_days: int = 90):
-    from app.services.agent_performance import run_performance_job
-    return await run_performance_job(lookback_days=lookback_days)
