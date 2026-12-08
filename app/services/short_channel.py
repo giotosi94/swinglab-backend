@@ -1,51 +1,195 @@
 """
-Short channel — metals and indices.
-Generates short candidates when conditions are bearish.
+Max Short — mirror of Max long for metals and indices.
+Rounding top + failed spikes above POC + Siffredi bearish + retest.
+Macro dump gate (5 ingredients) filters when shorts are allowed.
+Disabled by default.
 """
 from datetime import datetime
 
 SHORT_METALS = ("GLD", "SLV")
 SHORT_INDICES = ("SPY", "QQQ", "IWM", "DIA", "RSP")
 SHORT_UNIVERSE = SHORT_METALS + SHORT_INDICES
+LIQUID_ETF = ("SPY", "QQQ", "GLD", "TLT", "IWM")
+
+
+def _f(value, default=0.0):
+    try:
+        return float(value or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def macro_dump_score(market_ctx: dict, prices: dict) -> dict:
+    """
+    5 dump ingredients:
+    1. Indices decline in chorus
+    2. Liquid ETFs have POC above price
+    3. Indices have spiked recently (missile)
+    4. VIX volatile
+    5. Oil pumps while equity drops
+    """
+    score = 0
+    reasons = []
+
+    # 1. Chorus decline
+    indices = ["SPY", "QQQ", "IWM"]
+    declines = 0
+    for t in indices:
+        info = prices.get(t) or {}
+        chg = _f(info.get("change_5d"))
+        ema20 = _f(info.get("ema20"))
+        price = _f(info.get("price"))
+        if chg < 0 and ema20 > 0 and price < ema20:
+            declines += 1
+    if declines >= 2:
+        score += 1
+        reasons.append("chorus_decline")
+
+    # 2. POC above on liquid ETFs
+    poc_above = 0
+    for t in LIQUID_ETF:
+        info = prices.get(t) or {}
+        price = _f(info.get("price"))
+        poc = _f(info.get("poc"))
+        if price > 0 and poc > price:
+            poc_above += 1
+    if poc_above >= 3:
+        score += 1
+        reasons.append("poc_above")
+
+    # 3. Missile (spiked then rolling)
+    for t in ("SPY", "QQQ"):
+        info = prices.get(t) or {}
+        spike = _f(info.get("spike_20d"))
+        if spike >= 8.0:
+            score += 1
+            reasons.append(f"missile_{t}")
+            break
+
+    # 4. VIX volatile
+    vix = prices.get("VIX") or prices.get("VXX") or {}
+    vix_level = _f(vix.get("price"))
+    vix_range = _f(vix.get("range_5d_pct"))
+    if vix_level > 20 or vix_range > 15:
+        score += 1
+        reasons.append("vix_volatile")
+
+    # 5. Oil pump
+    oil = prices.get("USO") or prices.get("CL") or {}
+    oil_chg = _f(oil.get("change_10d"))
+    spy_chg = _f((prices.get("SPY") or {}).get("change_5d"))
+    if oil_chg >= 5.0 and spy_chg < 0:
+        score += 1
+        reasons.append("oil_pump")
+
+    return {"score": score, "reasons": reasons, "max": 5}
+
+
+def _excess_flags(info: dict) -> dict:
+    """Ergocita-style excess: only 'way outside' counts."""
+    price = _f(info.get("price"))
+    ema200 = _f(info.get("ema200"))
+    atr = _f(info.get("atr"))
+    z = _f(info.get("z_score"))
+    upside = False
+    downside = False
+    if ema200 > 0 and atr > 0:
+        dist_atr = (price - ema200) / atr
+        upside = dist_atr > 3.0 or z > 2.5
+        downside = dist_atr < -3.0 or z < -2.5
+    elif z:
+        upside = z > 2.5
+        downside = z < -2.5
+    return {"excess_up": upside, "excess_down": downside, "z": z}
+
+
+def _poisson_ok(info: dict) -> bool:
+    """If price drops with volume spike, it's flow not excess — skip."""
+    chg = _f(info.get("change_5d"))
+    vol_ratio = _f(info.get("volume_ratio"), 1.0)
+    if chg < -2.0 and vol_ratio > 1.5:
+        return False
+    return True
 
 
 def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list:
-    """
-    prices: {ticker: {price, rsi, ema20, ema50, change_pct}}
-    Returns list of short candidates.
-    """
     if not params.get("short_enabled", False):
         return []
+
+    dump = macro_dump_score(market_ctx, prices)
     regime = (market_ctx.get("market_regime") or "").upper()
-    detail = (market_ctx.get("regime_detail") or "").upper()
-    # Only short in BEAR / CRASH or clear breakdown
-    if regime not in ("BEAR", "CRASH") and "BEAR" not in detail:
+    min_dump = int(params.get("short_min_dump_score", 3))
+    force_bear = regime in ("BEAR", "CRASH")
+    if dump["score"] < min_dump and not force_bear:
         return []
 
-    min_rsi = float(params.get("short_min_rsi", 55))
     max_notional = float(params.get("short_max_notional", 5000))
     candidates = []
 
     for ticker in SHORT_UNIVERSE:
         info = prices.get(ticker) or {}
-        price = float(info.get("price") or 0)
-        rsi = float(info.get("rsi") or 50)
-        ema20 = float(info.get("ema20") or 0)
-        ema50 = float(info.get("ema50") or 0)
+        price = _f(info.get("price"))
         if price <= 0:
             continue
-        # Breakdown: price below both EMAs and RSI not oversold
-        below_emas = ema20 > 0 and ema50 > 0 and price < ema20 and price < ema50
-        if not below_emas or rsi < min_rsi:
+        if not _poisson_ok(info):
             continue
-        # Stop above recent high proxy (ema20 * 1.02), target 8% down
-        stop = round(ema20 * 1.02, 2) if ema20 else round(price * 1.05, 2)
+
+        excess = _excess_flags(info)
+        poc = _f(info.get("poc"))
+        vah = _f(info.get("vah"))
+        ema20 = _f(info.get("ema20"))
+        ema50 = _f(info.get("ema50"))
+        ema200 = _f(info.get("ema200"))
+        rsi = _f(info.get("rsi"), 50)
+        failed_spikes = int(info.get("failed_spikes_above_poc") or 0)
+        rounding = bool(info.get("rounding_top"))
+        siffredi = bool(info.get("siffredi_bearish"))
+        retest = bool(info.get("retest_poc"))
+        poc_shift_up = bool(info.get("poc_migration_up"))
+
+        # Quality ingredients
+        score = 0
+        if rounding:
+            score += 20
+        if failed_spikes >= 2:
+            score += 15
+        if poc > 0 and price < poc:
+            score += 15
+        if siffredi:
+            score += 25
+        if retest:
+            score += 10
+        if poc_shift_up:
+            score += 10
+        if excess["excess_up"]:
+            score += 10
+        if ema200 > 0 and price < ema200:
+            score += 5
+        if dump["score"] >= 4:
+            score += 5
+
+        if score < 40:
+            continue
+
+        quality = "STRONG" if score >= 70 else "GOOD" if score >= 55 else "WEAK"
+
+        # Metals more permissive in neutral if STRONG
+        is_metal = ticker in SHORT_METALS
+        if not is_metal and regime not in ("BEAR", "CRASH", "NEUTRAL") and quality != "STRONG":
+            continue
+
+        stop = round(max(vah, ema20 * 1.02 if ema20 else price * 1.05), 2)
+        if stop <= price:
+            stop = round(price * 1.04, 2)
         target = round(price * 0.92, 2)
         risk = stop - price
         reward = price - target
         rr = round(reward / risk, 2) if risk > 0 else 0
         if rr < 1.0:
             continue
+
+        state = "RETEST" if retest else "TRIGGERED" if siffredi else "ARMED" if failed_spikes >= 2 else "DETECTED"
+
         candidates.append({
             "ticker": ticker,
             "channel": "SHORT",
@@ -56,12 +200,18 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
             "risk_reward": rr,
             "rsi": rsi,
             "notional_usd": max_notional,
-            "setup_type": "short_breakdown",
-            "confluence": min(90, 50 + (rsi - 50) + (5 if "CRASH" in regime else 0)),
-            "conditional": False,
+            "setup_type": "max_short",
+            "short_quality": quality,
+            "short_score": score,
+            "short_state": state,
+            "dump_score": dump["score"],
+            "dump_reasons": dump["reasons"],
+            "excess_up": excess["excess_up"],
+            "confluence": min(95, score),
+            "conditional": state in ("DETECTED", "ARMED"),
             "created_at": datetime.utcnow().isoformat(),
         })
-    # Best first
-    candidates.sort(key=lambda c: c["confluence"], reverse=True)
+
+    candidates.sort(key=lambda c: (c["short_score"], c["dump_score"]), reverse=True)
     slots = int(params.get("short_slots", 2))
     return candidates[:slots]

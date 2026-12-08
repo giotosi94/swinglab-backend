@@ -1266,15 +1266,31 @@ class AlphaStrategist(BaseAgent):
         )
 
 
-        # Short channel (metals + indices) — only in BEAR/CRASH
+        # Short channel (metals + indices) — Max Short + macro dump gate
         short_prices = {}
-        for t in ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP"):
+        for t in ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP", "TLT", "VIX", "VXX", "USO"):
             a = assets_map.get(t) or {}
+            ind = a.get("indicators") or {}
+            ms = a.get("max_strategy") or {}
             short_prices[t] = {
                 "price": a.get("price") or a.get("close"),
-                "rsi": (a.get("indicators") or {}).get("rsi") or a.get("rsi"),
-                "ema20": (a.get("indicators") or {}).get("ema20"),
-                "ema50": (a.get("indicators") or {}).get("ema50"),
+                "rsi": ind.get("rsi") or a.get("rsi"),
+                "ema20": ind.get("ema20"),
+                "ema50": ind.get("ema50"),
+                "ema200": ind.get("ema200"),
+                "atr": ind.get("atr"),
+                "poc": (ms.get("poc60") or {}).get("poc") or ms.get("poc"),
+                "vah": (ms.get("poc60") or {}).get("vah"),
+                "change_5d": a.get("change_5d") or a.get("return_5d"),
+                "change_10d": a.get("change_10d") or a.get("return_10d"),
+                "spike_20d": a.get("spike_20d") or a.get("return_20d"),
+                "volume_ratio": ind.get("volume_ratio") or a.get("volume_ratio"),
+                "failed_spikes_above_poc": ms.get("failed_spikes_above_poc"),
+                "rounding_top": ms.get("rounding_top"),
+                "siffredi_bearish": ms.get("siffredi_bearish"),
+                "retest_poc": ms.get("retest_poc"),
+                "poc_migration_up": ((ms.get("poc60") or {}).get("migration") == "UP"),
+                "z_score": ind.get("z_score") or a.get("z_score"),
             }
         short_candidates = build_short_candidates(market_ctx, short_prices, params)
         del shadow_assets
