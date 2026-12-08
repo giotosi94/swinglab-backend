@@ -33,7 +33,7 @@ def _split_message(message: str, max_len: int = TELEGRAM_MAX_LEN):
 
 
 
-async def send_telegram_photo(image_bytes: bytes, caption: str = ""):
+async def send_telegram_photo(image_bytes: bytes, caption: str = "", reply_markup: dict = None):
     if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID or not image_bytes:
         return False
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendPhoto"
@@ -41,6 +41,9 @@ async def send_telegram_photo(image_bytes: bytes, caption: str = ""):
         async with httpx.AsyncClient(timeout=30) as client:
             files = {"photo": ("chart.png", image_bytes, "image/png")}
             data = {"chat_id": settings.TELEGRAM_CHAT_ID, "caption": caption[:1024], "parse_mode": "HTML"}
+            if reply_markup:
+                import json
+                data["reply_markup"] = json.dumps(reply_markup)
             r = await client.post(url, data=data, files=files)
             return r.status_code == 200
     except Exception as e:

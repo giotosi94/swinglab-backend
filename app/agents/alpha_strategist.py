@@ -1317,6 +1317,31 @@ class AlphaStrategist(BaseAgent):
             }},
             upsert=True,
         )
+        
+        # Send ARMED charts (max 2 per cycle)
+        try:
+            from app.services.chart_print import render_chart, build_caption
+            from app.services.telegram_bot import send_telegram_photo
+            from app.db.mongodb import get_db
+            db = get_db()
+            sent = 0
+            for c in max_live_candidates:
+                if sent >= 2 or c.get("max_plan_status") != "ARMED":
+                    continue
+                doc = await db.assets.find_one({"ticker": c["ticker"]}, {"bars": 1})
+                bars = (doc or {}).get("bars") or []
+                levels = {"entry": c.get("price"), "stop": c.get("stop_loss"), "t1": c.get("target_price"), "t2": c.get("target_t2")}
+                img = render_chart(c["ticker"], bars, levels)
+                if img:
+                    markup = {"inline_keyboard": [[
+                        {"text": "Compra ora", "callback_data": f"buy_now:{c['ticker']}"},
+                        {"text": "Aspetta trigger", "callback_data": f"wait:{c['ticker']}"},
+                    ]]}
+                    await send_telegram_photo(img, build_caption(c["ticker"], levels, c.get("rebound_quality"), "ARMED"), markup)
+                    sent += 1
+        except Exception as e:
+            print(f"armed chart error: {e}")
+
         del shadow_assets
 
         await db.agent_state.update_one(

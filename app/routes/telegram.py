@@ -122,3 +122,24 @@ async def telegram_status():
         ),
         "chat_id": app_settings.TELEGRAM_CHAT_ID if app_settings.TELEGRAM_CHAT_ID else None,
     }
+
+@router.post("/webhook")
+async def telegram_webhook(payload: dict):
+    """Handle inline button callbacks."""
+    cb = (payload.get("callback_query") or {})
+    data = cb.get("data") or ""
+    if not data:
+        return {"ok": True}
+    parts = data.split(":")
+    action = parts[0] if parts else ""
+    ticker = parts[1] if len(parts) > 1 else ""
+    if action == "buy_now" and ticker:
+        from app.services.alpaca_trader import place_notional_buy
+        from app.services.telegram_bot import send_telegram
+        order = await place_notional_buy(ticker, 2000)
+        await send_telegram(f"BUY now {ticker}: {'ok' if order else 'failed'}")
+    elif action == "wait" and ticker:
+        from app.services.telegram_bot import send_telegram
+        await send_telegram(f"Ok, aspetto trigger su {ticker}")
+    return {"ok": True}
+
