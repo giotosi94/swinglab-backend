@@ -3,6 +3,7 @@ from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
 from app.services.max_strategy import LIVE_MAX_POLICY, live_cycle_blocked
 from app.services.short_channel import build_short_candidates
+from app.services.structure_targets import build_structure_targets
 from app.services.llm_shadow import run_max_strategy_llm_shadow
 
 
@@ -1050,8 +1051,11 @@ class AlphaStrategist(BaseAgent):
             if stop_loss >= price:
                 continue
             atr = float(plan.get("atr14") or max_strategy.get("atr14") or price * 0.02)
-            target_pct = min(40.0, max(8.0, atr / price * 100 * target_mult))
-            target_price = price * (1 + target_pct / 100)
+            struct = build_structure_targets(price, max_strategy, atr)
+            target_price = struct["t1"]
+            target_t2 = struct["t2"]
+            target_t3 = struct["t3"]
+            target_source = struct["source"]
             risk = price - stop_loss
             asset = assets_map.get(ticker, {})
             conditional = is_armed and price < trigger
@@ -1072,6 +1076,9 @@ class AlphaStrategist(BaseAgent):
                 "relative_volume": asset.get("relative_volume", 1),
                 "stop_loss": round(stop_loss, 2),
                 "target_price": round(target_price, 2),
+                "target_t2": round(target_t2, 2),
+                "target_t3": round(target_t3, 2),
+                "target_source": target_source,
                 "risk_reward": round((target_price - price) / risk, 2) if risk > 0 else 0,
                 "max_trigger_price": trigger,
                 "max_maximum_entry_price": maximum_entry,
@@ -1218,6 +1225,9 @@ class AlphaStrategist(BaseAgent):
                 "relative_volume": asset.get("relative_volume", 1),
                 "stop_loss": round(stop_loss, 2),
                 "target_price": round(target_price, 2),
+                "target_t2": round(target_t2, 2),
+                "target_t3": round(target_t3, 2),
+                "target_source": target_source,
                 "risk_reward": round(target_pct / stop_pct, 2),
                 "pct_from_high": round(pct_from_high, 2),
                 "ml_prediction": "N/A",
@@ -1578,6 +1588,9 @@ class AlphaStrategist(BaseAgent):
                 "relative_volume": rel_vol,
                 "stop_loss": round(stop_loss, 2),
                 "target_price": round(target_price, 2),
+                "target_t2": round(target_t2, 2),
+                "target_t3": round(target_t3, 2),
+                "target_source": target_source,
                 "risk_reward": rr_ratio,
                 "wyckoff_phase": a.get("wyckoff", {}).get("phase", "unknown"),
                 # 🆕 v2.0 — ML info
