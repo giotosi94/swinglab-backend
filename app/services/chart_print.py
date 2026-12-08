@@ -14,7 +14,7 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
 
     if not bars or len(bars) < 10:
         return b""
-    bars = bars[-120:]
+    bars = bars[-250:]
     # Normalize field names (Alpaca uses o/h/l/c/v)
     def _f(b, *keys):
         for k in keys:
@@ -31,7 +31,7 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
         return b""
     n = len(bars)
 
-    fig, (ax, axv) = plt.subplots(2, 1, figsize=(12, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
+    fig, (ax, axv) = plt.subplots(2, 1, figsize=(14, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
     fig.patch.set_facecolor("#0f172a")
     ax.set_facecolor("#0f172a")
     axv.set_facecolor("#0f172a")
