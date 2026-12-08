@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
 from app.services.alpaca_trader import (
-    place_notional_short,
+    place_notional_short, place_short_brackets_after_fill,
     place_bracket_order, close_position, get_orders, cancel_order,
     get_positions, update_stop_loss,
     place_notional_buy, wait_for_fill, place_brackets_after_fill,
@@ -184,7 +184,17 @@ class Executor(BaseAgent):
                 if not order:
                     result["error"] = "short_failed"
                     return result
-                result.update({"success": True, "order_id": order.get("id"), "status": order.get("status"), "side": "short"})
+                order_id = order.get("id")
+                fill = await wait_for_fill(order_id, timeout_sec=20)
+                result.update({"order_id": order_id, "side": "short"})
+                if fill.get("filled"):
+                    filled_qty = fill["filled_qty"]
+                    result.update({"success": True, "filled_qty": filled_qty, "filled_avg_price": fill.get("filled_avg_price"), "status": "filled"})
+                    if tp and sl and filled_qty:
+                        brackets = await place_short_brackets_after_fill(symbol, filled_qty, float(tp), float(sl))
+                        result["brackets"] = brackets
+                else:
+                    result.update({"success": True, "status": "pending", "message": "Short accepted, awaiting fill"})
                 return result
             if params.get("use_notional_buy", True) and notional:
                 order = await place_notional_buy(symbol, float(notional))

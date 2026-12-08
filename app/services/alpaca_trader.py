@@ -255,6 +255,39 @@ async def place_notional_short(symbol: str, notional_usd: float, time_in_force: 
         })
     return result
 
+
+async def place_short_brackets_after_fill(symbol: str, qty: float, take_profit: float, stop_loss: float, time_in_force: str = "gtc"):
+    """Brackets for a short: buy stop above (cover), buy limit below (target)."""
+    result = {"stop_loss_order": None, "take_profit_order": None, "errors": []}
+    qty_str = str(round(abs(qty), 4))
+    # Stop loss = buy stop above entry
+    try:
+        sl_payload = {
+            "symbol": symbol,
+            "qty": qty_str,
+            "side": "buy",
+            "type": "stop",
+            "time_in_force": time_in_force,
+            "stop_price": str(round(stop_loss, 2)),
+        }
+        result["stop_loss_order"] = await _post_order(sl_payload)
+    except Exception as e:
+        result["errors"].append(f"sl: {e}")
+    # Take profit = buy limit below entry
+    try:
+        tp_payload = {
+            "symbol": symbol,
+            "qty": qty_str,
+            "side": "buy",
+            "type": "limit",
+            "time_in_force": time_in_force,
+            "limit_price": str(round(take_profit, 2)),
+        }
+        result["take_profit_order"] = await _post_order(tp_payload)
+    except Exception as e:
+        result["errors"].append(f"tp: {e}")
+    return result
+
 async def place_brackets_after_fill(symbol: str, qty: float, take_profit: float, stop_loss: float,
                                      time_in_force: str = "gtc"):
     """
