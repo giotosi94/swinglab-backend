@@ -194,11 +194,18 @@ async def force_brackets():
         tp = round(entry * 1.08, 2)
         try:
             from app.services.alpaca_trader import alpaca_request, ALPACA_BASE
-            test = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
-                "symbol": symbol, "qty": str(round(qty, 4)), "side": "sell", "type": "stop",
-                "time_in_force": "gtc", "stop_price": str(sl),
+            whole_qty = str(int(qty))
+            if int(qty) <= 0:
+                placed.append({"symbol": symbol, "error": "qty < 1"}); continue
+            sl_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "stop",
+                "time_in_force": "day", "stop_price": str(sl),
             })
-            placed.append({"symbol": symbol, "sl": sl, "tp": tp, "result": str(test)[:200]})
+            tp_res = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json={
+                "symbol": symbol, "qty": whole_qty, "side": "sell", "type": "limit",
+                "time_in_force": "day", "limit_price": str(tp),
+            })
+            placed.append({"symbol": symbol, "qty": whole_qty, "sl": sl, "tp": tp, "sl_res": str(sl_res)[:100], "tp_res": str(tp_res)[:100]})
         except Exception as e:
             placed.append({"symbol": symbol, "error": str(e)})
     return {"placed": placed, "count": len(placed)}
