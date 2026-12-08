@@ -85,7 +85,7 @@ async def place_order(symbol, qty, side, order_type="market", time_in_force="day
         "qty": str(qty),  # Alpaca accetta stringhe sia per int che per float
         "side": side,
         "type": order_type,
-        "time_in_force": time_in_force,
+        "time_in_force": tif,
     }
     if limit_price:
         order["limit_price"] = str(limit_price)
@@ -128,7 +128,7 @@ async def place_notional_buy(symbol: str, notional_usd: float, time_in_force: st
         "notional": str(round(notional_usd, 2)),
         "side": "buy",
         "type": "market",
-        "time_in_force": time_in_force,
+        "time_in_force": tif,
     }
     
     result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=order)
@@ -304,7 +304,8 @@ async def place_brackets_after_fill(symbol: str, qty: float, take_profit: float,
     """
     result = {"stop_loss_order": None, "take_profit_order": None, "errors": []}
     
-    qty_str = str(round(qty, 4))  # max 4 decimali per Alpaca
+    qty_str = str(round(qty, 4))
+    tif = "day" if qty != int(qty) else time_in_force
     
     # 1. STOP LOSS
     try:
