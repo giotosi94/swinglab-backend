@@ -144,7 +144,7 @@ async def telegram_webhook(payload: dict):
     return {"ok": True}
 
 
-@router.post("/test-chart")
+@router.api_route("/test-chart", methods=["GET", "POST"])
 async def telegram_test_chart():
     """Send a sample strategy chart to Telegram."""
     from app.services.chart_print import render_chart, build_caption
