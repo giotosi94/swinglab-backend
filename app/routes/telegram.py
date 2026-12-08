@@ -173,3 +173,29 @@ async def telegram_test_chart():
     ok = await send_telegram_photo(img, build_caption("BSX", levels, "GOOD", "ARMED"), markup)
     return {"success": ok}
 
+
+@router.api_route("/force-brackets", methods=["GET", "POST"])
+async def force_brackets():
+    """Force place SL/TP on all open positions missing them."""
+    from app.services.alpaca_trader import get_positions, get_orders, place_brackets_after_fill
+    positions = await get_positions() or []
+    orders = await get_orders(status="open", limit=100) or []
+    symbols_with_sl = {o.get("symbol") for o in orders if o.get("type") in ("stop", "stop_limit")}
+    placed = []
+    for pos in positions:
+        symbol = pos.get("symbol")
+        if not symbol or symbol in symbols_with_sl:
+            continue
+        qty = abs(float(pos.get("qty") or 0))
+        entry = float(pos.get("avg_entry_price") or 0)
+        if qty <= 0 or entry <= 0:
+            continue
+        sl = round(entry * 0.94, 2)
+        tp = round(entry * 1.08, 2)
+        try:
+            result = await place_brackets_after_fill(symbol, qty, tp, sl)
+            placed.append({"symbol": symbol, "sl": sl, "tp": tp, "errors": result.get("errors")})
+        except Exception as e:
+            placed.append({"symbol": symbol, "error": str(e)})
+    return {"placed": placed, "count": len(placed)}
+
