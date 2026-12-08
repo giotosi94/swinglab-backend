@@ -1327,7 +1327,7 @@ class AlphaStrategist(BaseAgent):
             for c in max_live_candidates:
                 if sent >= 2 or c.get("max_plan_status") not in ("ARMED", "TRIGGERED") and c.get("status") not in ("ARMED", "TRIGGERED"):
                     continue
-                doc = await db.assets.find_one({"ticker": c["ticker"]}, {"bars": 1})
+                doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
                 levels = {"entry": c.get("price"), "stop": c.get("stop_loss"), "t1": c.get("target_price"), "t2": c.get("target_t2")}
                 img = render_chart(c["ticker"], bars, levels)

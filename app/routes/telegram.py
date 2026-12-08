@@ -151,7 +151,7 @@ async def telegram_test_chart():
     from app.services.telegram_bot import send_telegram_photo
     from app.db.mongodb import get_db
     db = get_db()
-    doc = await db.assets.find_one({"ticker": "BSX"}, {"bars": 1})
+    doc = await db.stock_bars.find_one({"ticker": "BSX"}, {"bars": 1})
     bars = (doc or {}).get("bars") or []
     if not bars:
         # synthetic for test
