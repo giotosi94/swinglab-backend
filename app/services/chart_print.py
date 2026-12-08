@@ -15,12 +15,20 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     if not bars or len(bars) < 10:
         return b""
     bars = bars[-120:]
-    n = len(bars)
-    opens = np.array([float(b.get("open") or 0) for b in bars])
-    highs = np.array([float(b.get("high") or 0) for b in bars])
-    lows = np.array([float(b.get("low") or 0) for b in bars])
-    closes = np.array([float(b.get("close") or 0) for b in bars])
-    volumes = np.array([float(b.get("volume") or 1) for b in bars])
+    # Normalize field names (Alpaca uses o/h/l/c/v)
+    def _f(b, *keys):
+        for k in keys:
+            v = b.get(k)
+            if v is not None:
+                return float(v)
+        return 0.0
+    opens = np.array([_f(b, "open", "o") for b in bars])
+    highs = np.array([_f(b, "high", "h") for b in bars])
+    lows = np.array([_f(b, "low", "l") for b in bars])
+    closes = np.array([_f(b, "close", "c") for b in bars])
+    volumes = np.array([_f(b, "volume", "v") or 1 for b in bars])
+    if closes.max() <= 0 or (closes.max() - closes.min()) < 0.01:
+        return b""
 
     fig, (ax, axv) = plt.subplots(2, 1, figsize=(12, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
     fig.patch.set_facecolor("#0f172a")
