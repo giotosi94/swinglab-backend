@@ -169,7 +169,7 @@ class Executor(BaseAgent):
     async def _execute_buy(self, trade: dict, params: dict) -> dict:
         """Esegue un BUY (notional o qty) e piazza SL/TP."""
         symbol = trade.get("ticker") or trade.get("symbol")
-        notional = trade.get("notional") or trade.get("dollar_amount")
+        notional = trade.get("notional") or trade.get("notional_usd") or trade.get("dollar_amount")
         qty = trade.get("qty") or trade.get("shares")
         tp = trade.get("take_profit") or trade.get("tp")
         sl = trade.get("stop_loss") or trade.get("sl")
