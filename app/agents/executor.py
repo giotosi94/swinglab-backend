@@ -111,6 +111,33 @@ class Executor(BaseAgent):
             print(f"  Skipped {skipped_sl_tp} SL/TP orders (protected)")
         return cancelled
 
+    
+
+
+    async def _ensure_brackets(self, positions: list):
+        """Place SL/TP on open positions that have none."""
+        from app.services.alpaca_trader import get_orders, place_brackets_after_fill
+        try:
+            orders = await get_orders(status="open", limit=100) or []
+        except Exception:
+            orders = []
+        symbols_with_sl = {o.get("symbol") for o in orders if o.get("type") in ("stop", "stop_limit")}
+        for pos in positions:
+            symbol = pos.get("symbol")
+            if not symbol or symbol in symbols_with_sl:
+                continue
+            qty = abs(float(pos.get("qty") or 0))
+            entry = float(pos.get("avg_entry_price") or 0)
+            if qty <= 0 or entry <= 0:
+                continue
+            sl = round(entry * 0.94, 2)
+            tp = round(entry * 1.08, 2)
+            try:
+                await place_brackets_after_fill(symbol, qty, tp, sl)
+                print(f"  brackets placed {symbol} sl={sl} tp={tp}")
+            except Exception as e:
+                print(f"  bracket error {symbol}: {e}")
+
     async def _reconcile_pending(self, db) -> dict:
         """Riconcilia ordini pending dalla pipeline precedente."""
         result = {"filled": [], "still_pending": [], "failed": []}
@@ -360,6 +387,7 @@ class Executor(BaseAgent):
             print(f"  Reconcile error: {e}")
 
         positions = context.get("positions") or await get_positions() or []
+        await self._ensure_brackets(positions)
 
         if params.get("adopt_orphan_positions", True):
             try:
