@@ -992,6 +992,38 @@ class AlphaStrategist(BaseAgent):
             "candidates": shadow_candidates[:100],
         }
 
+    async def _apply_chart_targets(self, db, rows, side):
+        """Replace a fixed target with the nearest real levels on that chart."""
+        from app.services.structure_targets import structural_ladder
+        for row in rows or []:
+            ticker = row.get("ticker")
+            price = float(row.get("price") or 0)
+            if not ticker or price <= 0:
+                continue
+            doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -1000}})
+            ladder = structural_ladder((doc or {}).get("bars") or [], price, price, side)
+            if ladder.get("source") != "structure":
+                continue
+            slots = [ladder.get(key) or {} for key in ("t1", "t2", "t3", "moon")]
+            first = slots[0].get("price") or 0
+            if not first:
+                continue
+            row["target_price"] = first
+            row["target_t2"] = slots[1].get("price") or 0
+            row["target_t3"] = slots[2].get("price") or 0
+            row["target_source"] = slots[0].get("label") or "structure"
+            stop = float(row.get("stop_loss") or 0)
+            if side == "short" and stop > price:
+                risk = stop - price
+                reward = price - first
+            elif stop and stop < price:
+                risk = price - stop
+                reward = first - price
+            else:
+                risk = 0
+                reward = 0
+            row["risk_reward"] = round(reward / risk, 2) if risk > 0 and reward > 0 else row.get("risk_reward") or 0
+
     def _build_max_live_candidates(self, shadow_assets: list, assets_map: dict,
                                    open_tickers: list, market_ctx: dict, params: dict) -> list:
         if not params.get("max_live_enabled", False):
@@ -1274,6 +1306,7 @@ class AlphaStrategist(BaseAgent):
         max_live_candidates = self._build_max_live_candidates(
             shadow_assets, assets_map, open_tickers, market_ctx, params
         )
+        await self._apply_chart_targets(db, max_live_candidates, "long")
 
 
         # Short channel (metals + indices) — Max Short + macro dump gate
@@ -1307,6 +1340,7 @@ class AlphaStrategist(BaseAgent):
                 "close_position": ind.get("close_position") or a.get("close_position"),
             }
         short_candidates = build_short_candidates(market_ctx, short_prices, params)
+        await self._apply_chart_targets(db, short_candidates, "short")
         await db.agent_state.update_one(
             {"_id": "max_short_shadow"},
             {"$set": {

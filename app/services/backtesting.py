@@ -1975,7 +1975,7 @@ async def run_backtest(
             "Universo: solo i ticker della collection assets; SPY ed ETF settoriali sono solo riferimento e non vengono tradati.",
             "Core SPY: quota fissa acquistata il primo giorno e tenuta fino alla fine, senza ribilanciamento.",
             "Survivorship bias: l'universo e' quello attuale, i titoli usciti dall'indice non sono inclusi.",
-            "Max Strategy: segnali point-in-time dalla scansione storica settimanale (analyze_max_strategy live con as_of, solo daily, 4H storico non disponibile). Ingresso dal giorno successivo al segnale: ARMED su tocco del trigger, CONFIRMED all'apertura successiva, WAIT_RETEST su ritorno sotto il massimo d'ingresso con chiusura sopra il trigger. Stop = invalidazione, limitata al massimo stop configurato; scadenza 15 barre. Target Max calcolati solo con le barre fino al giorno prima: T1 POC, T2 chiusura inefficienza, T3 minimo pre-massimi, resto ai massimi. 30/30/25 sulla posizione iniziale.",
+            "Max Strategy: segnali point-in-time, solo daily. I target non hanno un ruolo fisso: sul grafico di quel titolo, quel giorno, si prendono nodi di volume, gap aperti e swing dalla parte del trade, dal più vicino al più lontano. 30/30/25 sulla posizione iniziale, il resto sull'ultimo livello.",
         ],
         "benchmark": {
             "spy_return_pct": round(spy_return, 2),

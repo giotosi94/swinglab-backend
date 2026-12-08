@@ -256,7 +256,9 @@ async def apm_position_targets():
             continue
         entry = float(pos.get("avg_entry_price") or 0)
         current = float(pos.get("current_price") or 0)
-        qty = abs(float(pos.get("qty") or 0))
+        raw_qty = float(pos.get("qty") or 0)
+        qty = abs(raw_qty)
+        side = "short" if raw_qty < 0 else "long"
         pnl_pct = float(pos.get("unrealized_plpc") or 0) * 100
         buy = await db.trade_history.find_one(
             {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
@@ -287,7 +289,7 @@ async def apm_position_targets():
             })
             continue
         doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
-        ladder = structural_ladder((doc or {}).get("bars") or [], current, entry)
+        ladder = structural_ladder((doc or {}).get("bars") or [], current, entry, side)
         if ladder.get("source") != "structure":
             ladder = scale_levels(entry, buy.get("target") or 0, buy, current)
         targets = {key: ladder.get(key) or {} for key in ("t1", "t2", "t3", "moon")}

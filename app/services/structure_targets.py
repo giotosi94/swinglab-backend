@@ -154,46 +154,138 @@ def scale_levels(entry: float, target: float = 0, buy: dict = None, current: flo
     return out
 
 
-def structural_ladder(bars, price: float = 0, entry: float = 0) -> dict:
+def structural_ladder(bars, price: float = 0, entry: float = 0, side: str = "long") -> dict:
     """
-    Weekly upside map.
-    Nearest POC, unfilled inefficiency close, swing low under the prior highs,
-    then those highs. Past the highs: Fibonacci 1.272 and 1.618 of that leg.
+    Targets for this chart, at this price.
+    Long: every volume node, open gap and swing above price, nearest first.
+    Short, including metals: the same map below price.
+    A POC can sit beyond a gap. Nothing is assigned a fixed slot.
     """
     rows = _bars(bars)
     current = price or (rows[-1]["c"] if rows else 0)
     entry = entry or current
+    side = "short" if str(side).lower() == "short" else "long"
     if len(rows) < 30 or current <= 0:
-        return {"source": "none", "t1": {}, "t2": {}, "t3": {}}
+        return {"source": "none", "t1": {}, "t2": {}, "t3": {}, "side": side}
     weekly = _weekly(rows)
     frame = weekly if len(weekly) >= 30 else rows
     highs = [row["h"] for row in frame]
     lows = [row["l"] for row in frame]
     volumes = [row["v"] for row in frame]
-    peak = max(range(len(highs)), key=lambda index: highs[index])
-    moon = highs[peak]
-    poc, nodes = _profile(highs, lows, volumes)
-    named = [
-        ("POC", _first_above(current, [poc] + nodes)),
-        ("Chiusura inefficienza", _gap_close(highs, lows, current)),
-        ("Minimo pre-massimi", _prior_low(highs, lows, peak, current)),
-        ("Massimi", moon if moon > current * 1.003 else 0),
-    ]
-    base = _prior_low(highs, lows, peak, 0) or min(lows)
-    fib = _fib(base, moon)
-    if current >= moon * 0.98:
-        named.append(("Fib 1.272", fib["1272"]))
-        named.append(("Fib 1.618", fib["1618"]))
-    ordered = [(name, level) for name, level in named if level and level > current * 1.003]
-    ordered.sort(key=lambda item: item[1])
-    sizes = (30, 30, 25, 15, 0, 0)
-    keys = ("t1", "t2", "t3", "moon", "fib", "fib2")
-    slots = {"source": "structure", "fib_1272": fib["1272"], "fib_1618": fib["1618"], "highs": round(moon, 2)}
-    for index, (name, level) in enumerate(ordered[:6]):
-        slots[keys[index]] = _slot(level, entry, current, sizes[index], name)
+    found = _chart_levels(highs, lows, volumes, current, side)
+    ordered = _dedupe(found, side)
+    sizes = (30, 30, 25, 15)
+    keys = ("t1", "t2", "t3", "moon")
+    extreme = max(highs) if side == "long" else min(lows)
+    fib = _fib_extensions(min(lows), max(highs), side)
+    slots = {
+        "source": "structure",
+        "side": side,
+        "fib_1272": fib["1272"],
+        "fib_1618": fib["1618"],
+        "highs": round(extreme, 2),
+    }
+    for index, (level, label) in enumerate(ordered[:4]):
+        slots[keys[index]] = _slot(level, entry, current, sizes[index], label, side)
     for key in ("t1", "t2", "t3"):
         slots.setdefault(key, {})
     return slots
+
+
+def _chart_levels(highs, lows, volumes, price, side):
+    poc, nodes = _profile(highs, lows, volumes)
+    found = []
+    for level in [poc] + nodes:
+        if _on_side(level, price, side):
+            found.append((level, "POC" if abs(level - poc) < 0.01 else "Nodo volume"))
+    found.extend(_gaps(highs, lows, price, side))
+    found.extend(_swings(highs, lows, price, side))
+    if side == "long":
+        extreme = max(highs)
+        if extreme > price * 1.003:
+            found.append((extreme, "Massimi"))
+        if price >= extreme * 0.98:
+            fib = _fib_extensions(min(lows), extreme, side)
+            found.append((fib["1272"], "Fib 1.272"))
+            found.append((fib["1618"], "Fib 1.618"))
+    else:
+        extreme = min(lows)
+        if extreme < price * 0.997:
+            found.append((extreme, "Minimi"))
+        if price <= extreme * 1.02:
+            fib = _fib_extensions(max(highs), extreme, side)
+            found.append((fib["1272"], "Fib 1.272"))
+            found.append((fib["1618"], "Fib 1.618"))
+    return [(level, label) for level, label in found if level and level > 0]
+
+
+def _on_side(level, price, side):
+    if not level or price <= 0:
+        return False
+    if side == "short":
+        return level < price * 0.997
+    return level > price * 1.003
+
+
+def _gaps(highs, lows, price, side):
+    found = []
+    for index in range(2, len(highs)):
+        if side == "long" and highs[index] < lows[index - 2]:
+            top = lows[index - 2]
+            bottom = highs[index]
+            if any(highs[later] >= top for later in range(index + 1, len(highs))):
+                continue
+            if _on_side(top, price, side):
+                found.append((top, "Chiusura inefficienza"))
+            if _on_side(bottom, price, side):
+                found.append((bottom, "Inefficienza"))
+        elif side == "short" and lows[index] > highs[index - 2]:
+            bottom = highs[index - 2]
+            top = lows[index]
+            if any(lows[later] <= bottom for later in range(index + 1, len(lows))):
+                continue
+            if _on_side(bottom, price, side):
+                found.append((bottom, "Chiusura inefficienza"))
+            if _on_side(top, price, side):
+                found.append((top, "Inefficienza"))
+    return found
+
+
+def _swings(highs, lows, price, side):
+    span = 3
+    found = []
+    for index in range(span, len(highs) - span):
+        if highs[index] >= max(highs[index - span:index + span + 1]) and _on_side(highs[index], price, side):
+            found.append((highs[index], "Massimo precedente"))
+        if lows[index] <= min(lows[index - span:index + span + 1]) and _on_side(lows[index], price, side):
+            found.append((lows[index], "Minimo precedente"))
+    return found
+
+
+def _dedupe(found, side):
+    rank = {
+        "POC": 6, "Nodo volume": 5, "Chiusura inefficienza": 5, "Inefficienza": 4,
+        "Minimo precedente": 3, "Massimo precedente": 3, "Massimi": 2, "Minimi": 2,
+        "Fib 1.272": 1, "Fib 1.618": 1,
+    }
+    ordered = sorted(found, key=lambda item: item[0], reverse=(side == "short"))
+    kept = []
+    for level, label in ordered:
+        if kept and abs(level - kept[-1][0]) / level <= 0.015:
+            if rank.get(label, 0) > rank.get(kept[-1][1], 0):
+                kept[-1] = (level, label)
+            continue
+        kept.append((round(level, 2), label))
+    return kept
+
+
+def _fib_extensions(base, extreme, side):
+    if extreme == base:
+        return {"1272": 0.0, "1618": 0.0}
+    leg = abs(extreme - base)
+    if side == "short":
+        return {"1272": round(extreme - leg * 0.272, 2), "1618": round(extreme - leg * 0.618, 2)}
+    return {"1272": round(extreme + leg * 0.272, 2), "1618": round(extreme + leg * 0.618, 2)}
 
 
 def _bars(bars):
@@ -254,7 +346,7 @@ def _profile(highs, lows, volumes, bins=48):
     peak = max(range(bins), key=lambda index: hist[index])
     nodes = []
     for index in range(1, bins - 1):
-        if hist[index] >= hist[peak] * 0.55 and hist[index] >= hist[index - 1] and hist[index] >= hist[index + 1]:
+        if hist[index] >= hist[peak] * 0.40 and hist[index] >= hist[index - 1] and hist[index] >= hist[index + 1]:
             nodes.append(round(lo + (index + 0.5) * width, 2))
     return round(lo + (peak + 0.5) * width, 2), nodes
 
@@ -299,18 +391,26 @@ def _fib(base, high):
     return {"1272": round(base + leg * 1.272, 2), "1618": round(base + leg * 1.618, 2)}
 
 
-def _slot(level, entry, current, size, label):
+def _slot(level, entry, current, size, label, side="long"):
     level = round(float(level), 2)
-    span = level - entry
-    progress = max(0.0, min(100.0, (current - entry) / span * 100)) if span > 0 else 0.0
+    if side == "short":
+        span = entry - level
+        progress = max(0.0, min(100.0, (entry - current) / span * 100)) if span > 0 else 0.0
+        reached = bool(current <= level)
+        distance = round((current - level) / current * 100, 2) if current else 0
+    else:
+        span = level - entry
+        progress = max(0.0, min(100.0, (current - entry) / span * 100)) if span > 0 else 0.0
+        reached = bool(current >= level)
+        distance = round((level - current) / current * 100, 2) if current else 0
     return {
         "price": level,
         "target_price": level,
         "pct": round((level / entry - 1) * 100, 2) if entry else 0,
         "size_pct": size,
         "progress": round(progress, 1),
-        "reached": bool(current >= level),
-        "distance_pct": round((level - current) / current * 100, 2) if current else 0,
+        "reached": reached,
+        "distance_pct": distance,
         "label": label,
     }
 

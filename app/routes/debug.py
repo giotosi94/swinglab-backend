@@ -714,16 +714,19 @@ async def positions_detail():
         from app.services.structure_targets import structural_ladder, position_strategy
         unmanaged = symbol == "SPY"
         strategy = position_strategy(symbol, buy_trade)
+        side = "short" if qty < 0 else "long"
         if unmanaged:
             effective_stop = 0
             target = 0
         else:
             bars_doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -1000}})
-            ladder = structural_ladder((bars_doc or {}).get("bars") or [], current_price, entry_price)
+            ladder = structural_ladder((bars_doc or {}).get("bars") or [], current_price, entry_price, side)
             if ladder.get("source") == "structure":
-                structure_target = (ladder.get("moon") or ladder.get("t3") or {}).get("price") or 0
-                if structure_target:
-                    target = structure_target
+                for key in ("moon", "t3", "t2", "t1"):
+                    level = (ladder.get(key) or {}).get("price") or 0
+                    if level:
+                        target = level
+                        break
 
         stop_distance_pct = 0
         target_distance_pct = 0
