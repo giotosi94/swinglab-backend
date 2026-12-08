@@ -1325,7 +1325,7 @@ class AlphaStrategist(BaseAgent):
             db = get_db()
             sent = 0
             for c in max_live_candidates:
-                if sent >= 2 or c.get("max_plan_status") != "ARMED":
+                if sent >= 2 or c.get("max_plan_status") not in ("ARMED", "TRIGGERED") and c.get("status") not in ("ARMED", "TRIGGERED"):
                     continue
                 doc = await db.assets.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
