@@ -153,10 +153,22 @@ async def telegram_test_chart():
     db = get_db()
     doc = await db.assets.find_one({"ticker": "BSX"}, {"bars": 1})
     bars = (doc or {}).get("bars") or []
+    if not bars:
+        # synthetic for test
+        import random
+        base = 44.0
+        bars = []
+        for i in range(40):
+            o = base + random.uniform(-1, 1)
+            c = o + random.uniform(-0.5, 0.5)
+            h = max(o, c) + random.uniform(0, 0.3)
+            l = min(o, c) - random.uniform(0, 0.3)
+            bars.append({"open": o, "high": h, "low": l, "close": c, "volume": random.randint(1000, 5000)})
+            base = c
     levels = {"entry": 44.0, "stop": 41.5, "t1": 47.5, "t2": 50.0, "poc": 45.2}
     img = render_chart("BSX", bars, levels)
     if not img:
-        return {"success": False, "error": "no bars"}
+        return {"success": False, "error": "render failed"}
     markup = {"inline_keyboard": [[
         {"text": "Compra ora", "callback_data": "buy_now:BSX"},
         {"text": "Aspetta trigger", "callback_data": "wait:BSX"},
