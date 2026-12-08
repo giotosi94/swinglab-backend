@@ -29,26 +29,36 @@ async def get_trade_history(limit: int = Query(default=50)):
     trades = await db.trade_history.find(
         {"side": "sell"}
     ).sort("date", -1).to_list(limit)
+    from app.services.structure_targets import position_strategy
     for t in trades:
         t["_id"] = str(t["_id"])
-        entry = t.get("entry_price", 0)
-        exit_p = t.get("exit_price", 0)
-        shares = t.get("shares", 0)
-        if not shares:
-            buy = await db.trade_history.find_one(
-                {"ticker": t.get("ticker"), "side": "buy"},
-                sort=[("date", -1)]
-            )
-            if buy:
-                shares = buy.get("shares", 0)
-                if not entry:
-                    entry = buy.get("entry_price", 0)
-        pnl_pct = t.get("pnl_pct", 0)
-        pnl_dollar = round((exit_p - entry) * shares, 2) if entry and exit_p and shares else 0
-        t["pnl_dollar"] = pnl_dollar
+        entry = float(t.get("entry_price") or 0)
+        exit_p = float(t.get("exit_price") or 0)
+        shares = float(t.get("shares") or 0)
+        buy = await db.trade_history.find_one(
+            {"ticker": t.get("ticker"), "side": "buy"},
+            sort=[("date", -1)],
+        )
+        if buy:
+            if not shares:
+                shares = float(buy.get("shares") or 0)
+            if not entry:
+                entry = float(buy.get("entry_price") or 0)
+        stop = float((buy or {}).get("stop_loss") or t.get("stop_loss") or 0)
+        pnl_pct = float(t.get("pnl_pct") or 0)
+        if not pnl_pct and entry and exit_p:
+            pnl_pct = (exit_p - entry) / entry * 100
+        risk_pct = ((entry - stop) / entry * 100) if entry and stop and stop < entry else 0
+        merged = {**(buy or {}), **t}
+        t["pnl_dollar"] = round((exit_p - entry) * shares, 2) if entry and exit_p and shares else 0
+        t["pnl_pct"] = round(pnl_pct, 2)
         t["shares"] = shares
         t["entry_price"] = round(entry, 2) if entry else 0
         t["exit_price"] = round(exit_p, 2) if exit_p else 0
+        t["stop_loss"] = round(stop, 2) if stop else 0
+        t["r_multiple"] = round(pnl_pct / risk_pct, 2) if risk_pct > 0 else None
+        t["strategy"] = position_strategy(t.get("ticker"), merged) or "N/D"
+        t["channel"] = (buy or {}).get("channel") or t.get("channel") or ""
     return trades
 
 
