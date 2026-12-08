@@ -3,7 +3,7 @@ Agent performance — Max + Macro.
 Valuta decisioni passate e restituisce hit rate / forward return.
 """
 from datetime import datetime, timedelta
-from app.database import get_db
+from app.db.mongodb import get_db
 
 
 async def _price_at(db, ticker: str, as_of: datetime):
