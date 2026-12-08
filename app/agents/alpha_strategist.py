@@ -2,6 +2,7 @@ from datetime import datetime
 from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
 from app.services.max_strategy import LIVE_MAX_POLICY, live_cycle_blocked
+from app.services.short_channel import build_short_candidates
 from app.services.llm_shadow import run_max_strategy_llm_shadow
 
 
@@ -185,6 +186,10 @@ class AlphaStrategist(BaseAgent):
             # e guarda il mercato, non solo lo storico dei nostri trade.
             "weak_sector_penalty_enabled": False,
             "max_live_enabled": False,
+            "short_enabled": False,
+            "short_slots": 2,
+            "short_max_notional": 5000,
+            "short_min_rsi": 55,
             "max_live_slots": 4,
             "max_stop_cap_pct": 8.0,
             "max_target_atr_mult": 4.0,
@@ -1259,6 +1264,19 @@ class AlphaStrategist(BaseAgent):
         max_live_candidates = self._build_max_live_candidates(
             shadow_assets, assets_map, open_tickers, market_ctx, params
         )
+
+
+        # Short channel (metals + indices) — only in BEAR/CRASH
+        short_prices = {}
+        for t in ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP"):
+            a = assets_map.get(t) or {}
+            short_prices[t] = {
+                "price": a.get("price") or a.get("close"),
+                "rsi": (a.get("indicators") or {}).get("rsi") or a.get("rsi"),
+                "ema20": (a.get("indicators") or {}).get("ema20"),
+                "ema50": (a.get("indicators") or {}).get("ema50"),
+            }
+        short_candidates = build_short_candidates(market_ctx, short_prices, params)
         del shadow_assets
 
         await db.agent_state.update_one(
@@ -1824,6 +1842,8 @@ class AlphaStrategist(BaseAgent):
             print(f"  🧭 Leadership: non disponibile, soglia uniforme {min_conf} "
                   f"su tutti i settori")
 
+        if short_candidates:
+            top_candidates = short_candidates + top_candidates
         if max_live_candidates:
             max_tickers = {c["ticker"] for c in max_live_candidates}
             top_candidates = max_live_candidates + [c for c in top_candidates if c["ticker"] not in max_tickers]

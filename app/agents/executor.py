@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 from app.agents.base_agent import BaseAgent
 from app.db.mongodb import get_db
 from app.services.alpaca_trader import (
+    place_notional_short,
     place_bracket_order, close_position, get_orders, cancel_order,
     get_positions, update_stop_loss,
     place_notional_buy, wait_for_fill, place_brackets_after_fill,
@@ -177,6 +178,14 @@ class Executor(BaseAgent):
         result = {"symbol": symbol, "side": "buy", "success": False}
 
         try:
+            # Short path
+            if trade.get("side") == "short" or trade.get("channel") == "SHORT":
+                order = await place_notional_short(symbol, float(notional or 0))
+                if not order:
+                    result["error"] = "short_failed"
+                    return result
+                result.update({"success": True, "order_id": order.get("id"), "status": order.get("status"), "side": "short"})
+                return result
             if params.get("use_notional_buy", True) and notional:
                 order = await place_notional_buy(symbol, float(notional))
                 if not order:

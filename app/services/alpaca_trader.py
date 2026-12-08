@@ -228,6 +228,33 @@ async def wait_for_fill(order_id: str, timeout_sec: int = 15, poll_interval: flo
 # 🆕 PLACE BRACKETS AFTER FILL (SL + TP separati, qty frazionaria)
 # ============================================
 
+
+
+async def place_notional_short(symbol: str, notional_usd: float, time_in_force: str = "day"):
+    """Piazza un SHORT market notional (sell). Richiede conto margin e titolo shortable."""
+    order = {
+        "symbol": symbol,
+        "notional": str(round(notional_usd, 2)),
+        "side": "sell",
+        "type": "market",
+        "time_in_force": time_in_force,
+    }
+    result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=order)
+    if result:
+        db = get_db()
+        await db.alpaca_orders.insert_one({
+            "order_id": result.get("id"),
+            "symbol": symbol,
+            "notional": float(notional_usd),
+            "side": "sell",
+            "type": "market",
+            "status": result.get("status"),
+            "created_at": datetime.utcnow(),
+            "raw": result,
+            "intent": "short",
+        })
+    return result
+
 async def place_brackets_after_fill(symbol: str, qty: float, take_profit: float, stop_loss: float,
                                      time_in_force: str = "gtc"):
     """
