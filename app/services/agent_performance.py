@@ -83,7 +83,7 @@ async def evaluate_max(db, lookback_days: int = 90) -> dict:
     plans = await db.max_strategy_plans.find({
         "updated_at": {"$gte": cutoff},
         "outcomes": {"$exists": True},
-    }).to_list(300)
+    }).limit(100).to_list(100)
 
     hits = 0
     returns = []

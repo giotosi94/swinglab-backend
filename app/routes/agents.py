@@ -67,11 +67,10 @@ async def agents_performance():
 
 @router.api_route("/performance/run", methods=["GET", "POST"])
 async def agents_performance_run(lookback_days: int = 90):
-    try:
-        from app.services.agent_performance import run_performance_job
-        return await run_performance_job(lookback_days=lookback_days)
-    except Exception as e:
-        return {"error": str(e), "type": type(e).__name__}
+    import asyncio
+    from app.services.agent_performance import run_performance_job
+    asyncio.create_task(run_performance_job(lookback_days=lookback_days))
+    return {"status": "started", "lookback_days": lookback_days, "message": "Calcolo in background. Controlla /api/agents/performance tra 30-60s"}
 
 
 @router.post("/professional-report")
