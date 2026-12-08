@@ -1,36 +1,87 @@
 """
 Generate a strategy chart image for Telegram.
-Shows price, POC, entry, stop, T1/T2/T3.
+Candles + Volume Profile + compression lines.
 """
 import io
-from datetime import datetime
+
 
 def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
-    """Render a PNG chart. bars = [{date, open, high, low, close, volume}]"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+    import numpy as np
 
-    if not bars:
+    if not bars or len(bars) < 10:
         return b""
-    closes = [float(b.get("close") or 0) for b in bars[-60:]]
-    dates = list(range(len(closes)))
-    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=100)
+    bars = bars[-50:]
+    n = len(bars)
+    opens = np.array([float(b.get("open") or 0) for b in bars])
+    highs = np.array([float(b.get("high") or 0) for b in bars])
+    lows = np.array([float(b.get("low") or 0) for b in bars])
+    closes = np.array([float(b.get("close") or 0) for b in bars])
+    volumes = np.array([float(b.get("volume") or 1) for b in bars])
+
+    fig, (ax, axv) = plt.subplots(2, 1, figsize=(10, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
     fig.patch.set_facecolor("#0f172a")
     ax.set_facecolor("#0f172a")
-    ax.plot(dates, closes, color="#e2e8f0", linewidth=1.2)
-    # Levels
-    colors = {"poc": "#38bdf8", "entry": "#22c55e", "stop": "#ef4444", "t1": "#f59e0b", "t2": "#f97316", "t3": "#a855f7"}
-    for name, value in levels.items():
+    axv.set_facecolor("#0f172a")
+
+    # Candles
+    for i in range(n):
+        color = "#22c55e" if closes[i] >= opens[i] else "#ef4444"
+        ax.plot([i, i], [lows[i], highs[i]], color=color, linewidth=0.8)
+        body_bottom = min(opens[i], closes[i])
+        body_height = abs(closes[i] - opens[i]) or (highs[i] - lows[i]) * 0.05
+        ax.add_patch(Rectangle((i - 0.3, body_bottom), 0.6, body_height, color=color))
+
+    # Volume Profile
+    price_min, price_max = lows.min(), highs.max()
+    if price_max > price_min:
+        bins = 18
+        hist, edges = np.histogram(closes, bins=bins, weights=volumes, range=(price_min, price_max))
+        if hist.max() > 0:
+            poc_idx = int(np.argmax(hist))
+            poc = (edges[poc_idx] + edges[poc_idx + 1]) / 2
+            for j, h in enumerate(hist):
+                y = (edges[j] + edges[j + 1]) / 2
+                width = h / hist.max() * 6
+                color = "#38bdf8" if j == poc_idx else "#1e3a5f"
+                ax.barh(y, width, height=(edges[1] - edges[0]) * 0.75, left=n + 0.5, color=color, alpha=0.75)
+            ax.axhline(poc, color="#38bdf8", linestyle=":", linewidth=0.8, alpha=0.6)
+            ax.text(n + 7, poc, f"POC {poc:.2f}", color="#38bdf8", fontsize=7, va="center")
+
+    # Compression lines (last 15 bars)
+    if n >= 15:
+        x = np.arange(n)
+        try:
+            upper = np.polyval(np.polyfit(x[-15:], highs[-15:], 1), x)
+            lower = np.polyval(np.polyfit(x[-15:], lows[-15:], 1), x)
+            ax.plot(x, upper, color="#f59e0b", linestyle="--", linewidth=1, alpha=0.8)
+            ax.plot(x, lower, color="#f59e0b", linestyle="--", linewidth=1, alpha=0.8)
+        except Exception:
+            pass
+
+    # Strategy levels
+    colors = {"entry": "#22c55e", "stop": "#ef4444", "t1": "#f59e0b", "t2": "#f97316", "t3": "#a855f7"}
+    for name, value in (levels or {}).items():
         if not value or value <= 0:
             continue
-        ax.axhline(value, color=colors.get(name, "#94a3b8"), linestyle="--", linewidth=0.8, alpha=0.8)
-        ax.text(len(closes) - 1, value, f" {name} {value:.2f}", color=colors.get(name, "#94a3b8"), fontsize=7, va="center")
+        ax.axhline(value, color=colors.get(name, "#94a3b8"), linestyle="--", linewidth=0.7, alpha=0.7)
+        ax.text(0, value, f" {name} {value:.2f}", color=colors.get(name, "#94a3b8"), fontsize=6, va="center")
+
+    # Volume
+    axv.bar(range(n), volumes, color="#334155", width=0.6)
+    axv.tick_params(colors="#94a3b8", labelsize=6)
+    axv.set_ylabel("Vol", color="#94a3b8", fontsize=7)
+
     ax.set_title(f"{ticker} · Max Strategy", color="white", fontsize=11, loc="left")
     ax.tick_params(colors="#94a3b8", labelsize=7)
-    for spine in ax.spines.values():
+    for spine in list(ax.spines.values()) + list(axv.spines.values()):
         spine.set_color("#1e293b")
-    ax.grid(True, color="#1e293b", linewidth=0.5)
+    ax.grid(True, color="#1e293b", linewidth=0.4)
+    ax.set_xlim(-1, n + 10)
+
     buf = io.BytesIO()
     fig.tight_layout()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
