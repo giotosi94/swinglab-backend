@@ -194,6 +194,14 @@ async def force_brackets():
         tp = round(entry * 1.08, 2)
         try:
             from app.services.alpaca_trader import alpaca_request, ALPACA_BASE
+            # Cancel existing open orders for this symbol first
+            open_orders = await get_orders(status="open", limit=100) or []
+            for o in open_orders:
+                if o.get("symbol") == symbol:
+                    try:
+                        await alpaca_request("DELETE", "{}/v2/orders/{}".format(ALPACA_BASE, o.get("id")))
+                    except Exception:
+                        pass
             whole_qty = str(int(qty))
             if int(qty) <= 0:
                 placed.append({"symbol": symbol, "error": "qty < 1"}); continue
