@@ -1,3 +1,4 @@
+from app.services.structure_targets import rr_decision
 """
 Adaptive Position Manager — post-entry risk management.
 Persists flat decision docs for the APM timeline UI.
@@ -38,6 +39,22 @@ class AdaptivePositionManager(BaseAgent):
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
             if not symbol:
                 continue
+            # Structure RR check
+            stop = float(pos.get("stop_loss") or entry_price * 0.92)
+            t1 = float(pos.get("target_price") or entry_price * 1.08)
+            t2 = float(pos.get("target_t2") or entry_price * 1.15)
+            rr = rr_decision(entry_price, current_price, stop, t1, t2)
+            if rr["action"] == "close" and pnl_pct > 0:
+                try:
+                    result = await close_position(symbol)
+                    if result:
+                        decision = "EXIT"
+                        reason = f"rr_close {rr['reason']} r={rr.get('r_now')}"
+                        actions_taken.append({"ticker": symbol, "action": "EXIT", "reason": reason})
+                        decisions.append({"ticker": symbol, "decision": decision, "reason": reason, "rr": rr})
+                        continue
+                except Exception:
+                    pass
             if pnl_pct <= max_loss:
                 try:
                     result = await close_position(symbol)
