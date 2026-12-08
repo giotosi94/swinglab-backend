@@ -180,6 +180,33 @@ def _calc_ema(prices, period):
     return ema
 
 
+def _max_structure_targets(bars, entry):
+    """Point-in-time targets: POC, gap close, prior low, then the highs."""
+    from app.services.structure_targets import structural_ladder
+    if not bars or entry <= 0:
+        return None
+    ladder = structural_ladder(bars[-1000:], entry, entry)
+    if ladder.get("source") != "structure":
+        return None
+
+    def pct(slot):
+        price = (slot or {}).get("price") or 0
+        if price <= entry:
+            return None
+        return round((price / entry - 1) * 100, 2)
+
+    first = pct(ladder.get("t1"))
+    if not first:
+        return None
+    return {
+        "t1_pct": first,
+        "t2_pct": pct(ladder.get("t2")),
+        "t3_pct": pct(ladder.get("t3")),
+        "moon_pct": pct(ladder.get("moon")),
+        "source": "structure",
+    }
+
+
 def _weekly_trend_bt(bars_slice):
     """MTF Light per backtest: raggruppa le daily in settimane (blocchi di 5)."""
     if len(bars_slice) < 60:
@@ -1050,6 +1077,7 @@ async def run_backtest(
             max_signals_by_date.setdefault(signal["date"], []).append(signal)
             max_signals_loaded += 1
     max_setups = {}
+    max_structure = {}
     max_stats = {
         "enabled": use_max_strategy,
         "signals_loaded": max_signals_loaded,
@@ -1221,9 +1249,9 @@ async def run_backtest(
                 holding_days = backtest_date_index.get(date, entry_idx) - entry_idx
                 can_scale = holding_days >= min_holding_days
 
-                if can_scale and pos["last_target_hit"] < 1 and pnl_pct_high >= pos["t1_pct"]:
+                if can_scale and pos["last_target_hit"] < 1 and pos.get("t1_pct") and pnl_pct_high >= pos["t1_pct"]:
                     exit_price = entry * (1 + pos["t1_pct"] / 100)
-                    qty_close = pos["shares"] * (t1_size_pct / 100)
+                    qty_close = min(pos["shares"], pos["initial_shares"] * (t1_size_pct / 100))
                     pnl_d = (exit_price - entry) * qty_close
                     cash += exit_price * qty_close
                     realized_by_position[(ticker, pos["entry_date"])] = realized_by_position.get((ticker, pos["entry_date"]), 0) + pnl_d
@@ -1238,9 +1266,9 @@ async def run_backtest(
                         "pnl_pct": round(pos["t1_pct"], 2), "pnl_dollar": round(pnl_d, 2),
                         "reason": "APM_SCALE_T1",
                     })
-                elif can_scale and pos["last_target_hit"] == 1 and pnl_pct_high >= pos["t2_pct"]:
+                elif can_scale and pos["last_target_hit"] == 1 and pos.get("t2_pct") and pnl_pct_high >= pos["t2_pct"]:
                     exit_price = entry * (1 + pos["t2_pct"] / 100)
-                    qty_close = pos["shares"] * (t2_size_pct / 100)
+                    qty_close = min(pos["shares"], pos["initial_shares"] * (t2_size_pct / 100))
                     pnl_d = (exit_price - entry) * qty_close
                     cash += exit_price * qty_close
                     realized_by_position[(ticker, pos["entry_date"])] = realized_by_position.get((ticker, pos["entry_date"]), 0) + pnl_d
@@ -1255,9 +1283,9 @@ async def run_backtest(
                         "pnl_pct": round(pos["t2_pct"], 2), "pnl_dollar": round(pnl_d, 2),
                         "reason": "APM_SCALE_T2",
                     })
-                elif can_scale and pos["last_target_hit"] == 2 and pnl_pct_high >= pos["t3_pct"]:
+                elif can_scale and pos["last_target_hit"] == 2 and pos.get("t3_pct") and pnl_pct_high >= pos["t3_pct"]:
                     exit_price = entry * (1 + pos["t3_pct"] / 100)
-                    qty_close = pos["shares"] * (t3_size_pct / 100)
+                    qty_close = min(pos["shares"], pos["initial_shares"] * (t3_size_pct / 100))
                     pnl_d = (exit_price - entry) * qty_close
                     cash += exit_price * qty_close
                     realized_by_position[(ticker, pos["entry_date"])] = realized_by_position.get((ticker, pos["entry_date"]), 0) + pnl_d
@@ -1272,6 +1300,24 @@ async def run_backtest(
                         "pnl_pct": round(pos["t3_pct"], 2), "pnl_dollar": round(pnl_d, 2),
                         "reason": "APM_SCALE_T3",
                     })
+                elif can_scale and pos["last_target_hit"] == 3 and pos.get("moon_pct") and pnl_pct_high >= pos["moon_pct"] and pos["shares"] > 0:
+                    exit_price = entry * (1 + pos["moon_pct"] / 100)
+                    qty_close = pos["shares"]
+                    pnl_d = (exit_price - entry) * qty_close
+                    cash += exit_price * qty_close
+                    realized_by_position[(ticker, pos["entry_date"])] = realized_by_position.get((ticker, pos["entry_date"]), 0) + pnl_d
+                    pos["shares"] = 0
+                    pos["last_target_hit"] = 4
+                    scale_out_events += 1
+                    trades.append({
+                        "ticker": ticker, "entry_date": pos["entry_date"], "exit_date": date,
+                        "entry_price": round(entry, 2), "exit_price": round(exit_price, 2),
+                        "shares": qty_close, "initial_shares": pos["initial_shares"],
+                        "pnl_pct": round(pos["moon_pct"], 2), "pnl_dollar": round(pnl_d, 2),
+                        "reason": "APM_SCALE_MOON",
+                    })
+                    del positions[ticker]
+                    continue
                 if use_apm_exit_proxy and holding_days >= min_holding_days:
                     idx_now = date_idx_map.get(ticker, {}).get(date)
                     bars_now = bars[:idx_now + 1] if idx_now is not None else []
@@ -1460,10 +1506,20 @@ async def run_backtest(
                 if stop_px >= entry_px:
                     del max_setups[max_ticker]
                     continue
-                atr_value = setup_info.get("atr14") or entry_px * 0.02
-                target_pct = min(40.0, max(8.0, atr_value / entry_px * 100 * 4.0))
+                structure = None
+                idx_now = date_idx_map.get(max_ticker, {}).get(date)
+                if idx_now:
+                    structure = _max_structure_targets(ticker_bars.get(max_ticker, [])[:idx_now], entry_px)
+                if structure:
+                    max_structure[max_ticker] = structure
+                    far = structure.get("moon_pct") or structure.get("t3_pct") or structure["t1_pct"]
+                    target_price = entry_px * (1 + far / 100)
+                else:
+                    atr_value = setup_info.get("atr14") or entry_px * 0.02
+                    target_pct = min(40.0, max(8.0, atr_value / entry_px * 100 * 4.0))
+                    target_price = entry_px * (1 + target_pct / 100)
                 max_candidates.append((
-                    max_ticker, float(setup_info.get("max_score") or 0), entry_px, entry_px * (1 + target_pct / 100),
+                    max_ticker, float(setup_info.get("max_score") or 0), entry_px, target_price,
                     stop_px, f"max_{(status or '').lower()}", 0, 0, 0.0, {}, "MAX",
                 ))
 
@@ -1641,6 +1697,14 @@ async def run_backtest(
                     "sector_relative_return_pct": sector_signal.get("relative_return_pct", 0),
                     "sector_acceleration_20d": sector_signal.get("acceleration_20d", 0),
                 }
+                structure = max_structure.pop(ticker, None) if channel == "MAX" else None
+                if structure:
+                    positions[ticker]["t1_pct"] = structure["t1_pct"]
+                    positions[ticker]["t2_pct"] = structure.get("t2_pct")
+                    positions[ticker]["t3_pct"] = structure.get("t3_pct")
+                    if structure.get("moon_pct"):
+                        positions[ticker]["moon_pct"] = structure["moon_pct"]
+                    positions[ticker]["target_source"] = "structure"
                 position_channels[(ticker, date)] = channel
                 if channel == "TREND":
                     trend_entries += 1
@@ -1911,7 +1975,7 @@ async def run_backtest(
             "Universo: solo i ticker della collection assets; SPY ed ETF settoriali sono solo riferimento e non vengono tradati.",
             "Core SPY: quota fissa acquistata il primo giorno e tenuta fino alla fine, senza ribilanciamento.",
             "Survivorship bias: l'universo e' quello attuale, i titoli usciti dall'indice non sono inclusi.",
-            "Max Strategy: segnali point-in-time dalla scansione storica settimanale (analyze_max_strategy live con as_of, solo daily, 4H storico non disponibile). Ingresso dal giorno successivo al segnale: ARMED su tocco del trigger, CONFIRMED all'apertura successiva, WAIT_RETEST su ritorno sotto il massimo d'ingresso con chiusura sopra il trigger. Stop = invalidazione, limitata al massimo stop configurato; scadenza 15 barre.",
+            "Max Strategy: segnali point-in-time dalla scansione storica settimanale (analyze_max_strategy live con as_of, solo daily, 4H storico non disponibile). Ingresso dal giorno successivo al segnale: ARMED su tocco del trigger, CONFIRMED all'apertura successiva, WAIT_RETEST su ritorno sotto il massimo d'ingresso con chiusura sopra il trigger. Stop = invalidazione, limitata al massimo stop configurato; scadenza 15 barre. Target Max calcolati solo con le barre fino al giorno prima: T1 POC, T2 chiusura inefficienza, T3 minimo pre-massimi, resto ai massimi. 30/30/25 sulla posizione iniziale.",
         ],
         "benchmark": {
             "spy_return_pct": round(spy_return, 2),
