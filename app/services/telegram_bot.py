@@ -304,6 +304,33 @@ async def send_evening_report():
             ticker = t.get("ticker", "")
             msg += f"  🟡 {ticker} ({get_stock_name(ticker)}) {t.get('shares', 0)} shares @ ${t.get('entry_price', 0):.2f}\n"
 
+    try:
+        from app.routes.agents import apm_position_targets
+        book = await apm_position_targets()
+        rows = book.get("positions") or []
+        if rows:
+            msg += "\n<b>Posizioni aperte</b>\n"
+            for row in rows:
+                ticker = row.get("ticker")
+                strategy = row.get("strategy") or "—"
+                if ticker == "SPY":
+                    msg += f"{ticker} · {strategy} · senza stop\n"
+                    continue
+                bits = []
+                for index, key in enumerate(("t1", "t2", "t3"), start=1):
+                    slot = (row.get("targets") or {}).get(key) or {}
+                    if not slot.get("price"):
+                        continue
+                    bits.append(f"T{index} {slot['price']} {'PRESO' if slot.get('taken') else 'APERTO'}")
+                stop = row.get("stop_loss") or 0
+                msg += f"{ticker} · {strategy} · {float(row.get('pnl_pct') or 0):+.1f}%\n"
+                msg += f"Stop {stop or '—'}"
+                if bits:
+                    msg += " · " + " · ".join(bits)
+                msg += "\n"
+    except Exception as e:
+        print(f"Evening positions skipped: {e}")
+
     # Max outcome insieme agli altri report
     try:
         max_section = await build_max_outcome_section(compact=True)
