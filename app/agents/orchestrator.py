@@ -321,7 +321,7 @@ class Orchestrator:
                 "executed_buys": len(exec_result.get("executed_buys", [])),
                 "executed_sells": len(exec_result.get("executed_sells", [])),
             }
-            pro_res = await generate_and_save_if_needed(report_ctx, force=False)
+            pro_res = await generate_and_save_if_needed(report_ctx, force=False, send_telegram=False)
             report["professional_report_status"] = pro_res.get("status")
         except Exception as e:
             report["errors"].append(f"ProfessionalReport: {str(e)}")
