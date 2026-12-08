@@ -1289,3 +1289,10 @@ async def get_market_context():
 
         "llm_reasoning": doc.get("llm_reasoning"),
     }
+
+@router.get("/max-short-shadow")
+async def max_short_shadow():
+    db = get_db()
+    doc = await db.agent_state.find_one({"_id": "max_short_shadow"}) or {}
+    doc.pop("_id", None)
+    return doc

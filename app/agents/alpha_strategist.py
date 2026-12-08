@@ -1297,6 +1297,16 @@ class AlphaStrategist(BaseAgent):
                 "close_position": ind.get("close_position") or a.get("close_position"),
             }
         short_candidates = build_short_candidates(market_ctx, short_prices, params)
+        await db.agent_state.update_one(
+            {"_id": "max_short_shadow"},
+            {"$set": {
+                "candidates": short_candidates,
+                "count": len(short_candidates),
+                "enabled": bool(params.get("short_enabled", False)),
+                "updated_at": datetime.utcnow(),
+            }},
+            upsert=True,
+        )
         del shadow_assets
 
         await db.agent_state.update_one(
