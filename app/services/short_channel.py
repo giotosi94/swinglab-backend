@@ -112,6 +112,38 @@ def _poisson_ok(info: dict) -> bool:
     return True
 
 
+
+def derive_short_features(info: dict) -> dict:
+    """Compute short features from price/volume data when Max doesn't provide them."""
+    out = {
+        "failed_spikes_above_poc": int(info.get("failed_spikes_above_poc") or 0),
+        "rounding_top": bool(info.get("rounding_top")),
+        "siffredi_bearish": bool(info.get("siffredi_bearish")),
+        "retest_poc": bool(info.get("retest_poc")),
+        "poc_migration_up": bool(info.get("poc_migration_up")),
+    }
+    # If already provided, keep them
+    if any([out["failed_spikes_above_poc"], out["rounding_top"], out["siffredi_bearish"]]):
+        return out
+    # Derive lightweight proxies from available fields
+    price = _f(info.get("price"))
+    poc = _f(info.get("poc"))
+    high_20 = _f(info.get("high_20"))
+    low_20 = _f(info.get("low_20"))
+    body_pct = _f(info.get("body_pct"))
+    close_pos = _f(info.get("close_position"))  # 0=low, 1=high
+    if high_20 > 0 and low_20 > 0 and price > 0:
+        # Rounding proxy: price near high of range but not making new highs
+        pos = (price - low_20) / (high_20 - low_20) if high_20 > low_20 else 0.5
+        out["rounding_top"] = pos > 0.75
+    if poc > 0 and high_20 > poc and price < poc:
+        out["failed_spikes_above_poc"] = 2
+    if body_pct > 0.6 and close_pos < 0.25 and price < poc:
+        out["siffredi_bearish"] = True
+    if poc > 0 and abs(price - poc) / price < 0.008 and price < poc:
+        out["retest_poc"] = True
+    return out
+
 def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list:
     if not params.get("short_enabled", False):
         return []
@@ -141,11 +173,12 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
         ema50 = _f(info.get("ema50"))
         ema200 = _f(info.get("ema200"))
         rsi = _f(info.get("rsi"), 50)
-        failed_spikes = int(info.get("failed_spikes_above_poc") or 0)
-        rounding = bool(info.get("rounding_top"))
-        siffredi = bool(info.get("siffredi_bearish"))
-        retest = bool(info.get("retest_poc"))
-        poc_shift_up = bool(info.get("poc_migration_up"))
+        feats = derive_short_features(info)
+        failed_spikes = feats["failed_spikes_above_poc"]
+        rounding = feats["rounding_top"]
+        siffredi = feats["siffredi_bearish"]
+        retest = feats["retest_poc"]
+        poc_shift_up = feats["poc_migration_up"]
 
         # Quality ingredients
         score = 0

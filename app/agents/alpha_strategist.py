@@ -186,7 +186,7 @@ class AlphaStrategist(BaseAgent):
             # e guarda il mercato, non solo lo storico dei nostri trade.
             "weak_sector_penalty_enabled": False,
             "max_live_enabled": False,
-            "short_enabled": False,
+            "short_enabled": True,
             "short_slots": 2,
             "short_max_notional": 5000,
             "short_min_rsi": 55,
@@ -1291,6 +1291,10 @@ class AlphaStrategist(BaseAgent):
                 "retest_poc": ms.get("retest_poc"),
                 "poc_migration_up": ((ms.get("poc60") or {}).get("migration") == "UP"),
                 "z_score": ind.get("z_score") or a.get("z_score"),
+                "high_20": a.get("high_20") or ind.get("high_20"),
+                "low_20": a.get("low_20") or ind.get("low_20"),
+                "body_pct": ind.get("body_pct") or a.get("body_pct"),
+                "close_position": ind.get("close_position") or a.get("close_position"),
             }
         short_candidates = build_short_candidates(market_ctx, short_prices, params)
         del shadow_assets
