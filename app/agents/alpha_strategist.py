@@ -978,13 +978,13 @@ class AlphaStrategist(BaseAgent):
                 "rebound_score": (max_strategy.get("rebound_quality") or {}).get("score", 0),
                 "hell_days": (max_strategy.get("rebound_quality") or {}).get("hell_days", 0),
                 "drawdown_pct": (max_strategy.get("rebound_quality") or {}).get("drawdown_pct", 0),
-                "live_execution_enabled": False,
+                "live_execution_enabled": bool(params.get("max_live_enabled", False)),
             })
         priority = {"WOULD_BUY": 0, "WOULD_ARM": 1, "WOULD_WAIT": 2, "WOULD_REJECT": 3}
         shadow_candidates.sort(key=lambda item: (priority.get(item["shadow_action"], 9), -float(item.get("max_score") or 0)))
         return {
             "mode": "SHADOW",
-            "live_execution_enabled": False,
+            "live_execution_enabled": bool(params.get("max_live_enabled", False)),
             "strategy_version": "max_structure_v1_5_2",
             "regime": regime,
             "action_counts": action_counts,
@@ -1831,7 +1831,7 @@ class AlphaStrategist(BaseAgent):
             # 🆕 Sentiment stats
             "max_strategy_shadow": {
                 "mode": max_strategy_shadow["mode"],
-                "live_execution_enabled": False,
+                "live_execution_enabled": bool(params.get("max_live_enabled", False)),
                 "action_counts": max_strategy_shadow["action_counts"],
                 "status_counts": max_strategy_shadow["status_counts"],
                 "visible_candidates": len(max_strategy_shadow["candidates"]),
