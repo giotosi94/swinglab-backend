@@ -14,7 +14,7 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
 
     if not bars or len(bars) < 10:
         return b""
-    bars = bars[-50:]
+    bars = bars[-120:]
     n = len(bars)
     opens = np.array([float(b.get("open") or 0) for b in bars])
     highs = np.array([float(b.get("high") or 0) for b in bars])
@@ -22,7 +22,7 @@ def render_chart(ticker: str, bars: list, levels: dict) -> bytes:
     closes = np.array([float(b.get("close") or 0) for b in bars])
     volumes = np.array([float(b.get("volume") or 1) for b in bars])
 
-    fig, (ax, axv) = plt.subplots(2, 1, figsize=(10, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
+    fig, (ax, axv) = plt.subplots(2, 1, figsize=(12, 6), dpi=100, gridspec_kw={"height_ratios": [4, 1]}, sharex=True)
     fig.patch.set_facecolor("#0f172a")
     ax.set_facecolor("#0f172a")
     axv.set_facecolor("#0f172a")
