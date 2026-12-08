@@ -1322,7 +1322,6 @@ class AlphaStrategist(BaseAgent):
         try:
             from app.services.chart_print import render_chart, build_caption
             from app.services.telegram_bot import send_telegram_photo
-            from app.db.mongodb import get_db
             db = get_db()
             sent = 0
             for c in max_live_candidates:

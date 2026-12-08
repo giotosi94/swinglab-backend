@@ -36,8 +36,10 @@ class AdaptivePositionManager(BaseAgent):
 
         for pos in positions:
             symbol = pos.get("symbol") or pos.get("ticker")
+            entry_price = float(pos.get("avg_entry_price", 0) or 0)
+            current_price = float(pos.get("current_price", 0) or 0)
             pnl_pct = float(pos.get("unrealized_plpc", 0) or 0) * 100
-            if not symbol:
+            if not symbol or entry_price <= 0:
                 continue
             # Structure RR check
             stop = float(pos.get("stop_loss") or entry_price * 0.92)
