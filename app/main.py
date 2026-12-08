@@ -74,6 +74,15 @@ async def _positions_tick_loop():
                     print(f"[SCHEDULER] pipeline status={pipe.get('status')} errors={pipe.get('errors')}")
                 except Exception as pipe_err:
                     print(f"[SCHEDULER] pipeline error: {pipe_err}")
+                # Weekly ML retrain (Sunday)
+                try:
+                    from datetime import datetime
+                    if datetime.utcnow().weekday() == 6:
+                        from app.routes.ml import weekly_retrain
+                        result = await weekly_retrain()
+                        print(f"[SCHEDULER] weekly retrain: {result}")
+                except Exception as retrain_err:
+                    print(f"[SCHEDULER] retrain error: {retrain_err}")
             else:
                 print(f"[SCHEDULER] skip APM session={session.get('session')}")
         except Exception as e:
