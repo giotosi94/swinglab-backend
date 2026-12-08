@@ -143,3 +143,24 @@ async def telegram_webhook(payload: dict):
         await send_telegram(f"Ok, aspetto trigger su {ticker}")
     return {"ok": True}
 
+
+@router.post("/test-chart")
+async def telegram_test_chart():
+    """Send a sample strategy chart to Telegram."""
+    from app.services.chart_print import render_chart, build_caption
+    from app.services.telegram_bot import send_telegram_photo
+    from app.db.mongodb import get_db
+    db = get_db()
+    doc = await db.assets.find_one({"ticker": "BSX"}, {"bars": 1})
+    bars = (doc or {}).get("bars") or []
+    levels = {"entry": 44.0, "stop": 41.5, "t1": 47.5, "t2": 50.0, "poc": 45.2}
+    img = render_chart("BSX", bars, levels)
+    if not img:
+        return {"success": False, "error": "no bars"}
+    markup = {"inline_keyboard": [[
+        {"text": "Compra ora", "callback_data": "buy_now:BSX"},
+        {"text": "Aspetta trigger", "callback_data": "wait:BSX"},
+    ]]}
+    ok = await send_telegram_photo(img, build_caption("BSX", levels, "GOOD", "ARMED"), markup)
+    return {"success": ok}
+
