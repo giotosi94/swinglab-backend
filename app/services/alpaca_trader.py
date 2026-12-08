@@ -361,7 +361,7 @@ async def sync_fractional_stops():
             continue
         entry = float(pos.get("avg_entry_price") or 0)
         current = float(pos.get("current_price") or 0)
-        qty = round(abs(raw_qty), 4)
+        qty = int(abs(raw_qty) * 10000) / 10000
         buy = await db.trade_history.find_one(
             {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
             sort=[("date", -1)],
