@@ -651,10 +651,11 @@ async def close_all_positions():
 
 async def update_stop_loss(symbol, new_stop_price):
     """
-    🔧 Update stop loss by cancelling old SL and placing new one.
-    Ora supporta qty float (fractional).
+    Update stop loss by cancelling old SL and placing new one.
+    Qty can be fractional. Stop price is snapped to a penny.
     """
     try:
+        new_stop_price = round(float(new_stop_price) + 1e-8, 2)
         orders = await get_orders(status="open", limit=100)
         if not orders:
             return None

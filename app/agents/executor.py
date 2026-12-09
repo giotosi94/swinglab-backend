@@ -337,7 +337,7 @@ class Executor(BaseAgent):
             pnl_pct = ((current - entry) / entry) * 100
             if pnl_pct < activation:
                 continue
-            new_stop = current * (1 - distance / 100)
+            new_stop = round(current * (1 - distance / 100) + 1e-8, 2)
             # Non abbassare mai lo stop
             try:
                 result = await update_stop_loss(symbol, new_stop)

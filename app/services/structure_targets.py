@@ -21,13 +21,13 @@ def position_strategy(symbol: str, buy: dict = None) -> str:
         return "TREND"
     if "short" in setup:
         return "SHORT"
-    if setup == "adopted":
-        return "ADOTTATA"
     agent = str(buy.get("agent") or "").lower()
     if "max" in agent:
         return "MAX"
     if "alpha" in agent:
         return "ALPHA"
+    if setup == "adopted":
+        return ""
     if setup and setup not in ("unknown", "neutral", ""):
         return "ALPHA"
     return ""
