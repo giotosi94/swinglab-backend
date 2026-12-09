@@ -90,7 +90,7 @@ async def place_order(symbol, qty, side, order_type="market", time_in_force="day
         "qty": str(qty),  # Alpaca accetta stringhe sia per int che per float
         "side": side,
         "type": order_type,
-        "time_in_force": tif,
+        "time_in_force": time_in_force,
     }
     if limit_price:
         order["limit_price"] = str(limit_price)
@@ -133,7 +133,7 @@ async def place_notional_buy(symbol: str, notional_usd: float, time_in_force: st
         "notional": str(round(notional_usd, 2)),
         "side": "buy",
         "type": "market",
-        "time_in_force": tif,
+        "time_in_force": time_in_force,
     }
     
     result = await alpaca_request("POST", "{}/v2/orders".format(ALPACA_BASE), json=order)
@@ -670,10 +670,10 @@ async def update_stop_loss(symbol, new_stop_price):
                     qty_raw = order.get("qty", "1")
                     new_order = await place_order(
                         symbol=symbol,
-                        qty=qty_raw,  # passa la stringa originale (gestisce float)
+                        qty=qty_raw,
                         side="sell",
                         order_type="stop",
-                        time_in_force="gtc",
+                        time_in_force="day",
                         stop_price=new_stop_price
                     )
                     if new_order:
