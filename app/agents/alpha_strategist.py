@@ -696,7 +696,7 @@ class AlphaStrategist(BaseAgent):
         """
         sell_signals = []
 
-        from datetime import datetime
+        from datetime import datetime, timedelta
         db = get_db()
 
         for p in positions:
@@ -719,6 +719,14 @@ class AlphaStrategist(BaseAgent):
                         continue  # troppo fresca: niente sell soft
             except Exception:
                 pass
+
+            recent_buy = await db.alpaca_orders.find_one({
+                "symbol": symbol,
+                "side": "buy",
+                "created_at": {"$gte": datetime.utcnow() - timedelta(hours=24)},
+            })
+            if recent_buy:
+                continue
 
             current_price = float(p.get("current_price", 0))
             entry_price = float(p.get("avg_entry_price", 0))

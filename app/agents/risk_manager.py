@@ -216,6 +216,12 @@ class RiskManager(BaseAgent):
                 continue
             if ticker in open_symbols:
                 rejected_trades.append({**c, "reason": "Already open"}); continue
+            if c.get("conditional"):
+                rejected_trades.append({**c, "reason": "Max waiting for trigger"}); continue
+            block = await db.agent_state.find_one({"_id": f"churn_{ticker}"})
+            rebuy_until = (block or {}).get("rebuy_until")
+            if rebuy_until and rebuy_until > datetime.utcnow():
+                rejected_trades.append({**c, "reason": "Sold in the last 24h"}); continue
             if len(positions) + len(approved_trades) >= max_positions:
                 rejected_trades.append({**c, "reason": "Max positions reached"}); continue
 

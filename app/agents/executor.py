@@ -325,6 +325,12 @@ class Executor(BaseAgent):
                     "status": order.get("status"),
                     "filled_qty": order.get("filled_qty"),
                 })
+                db = get_db()
+                await db.agent_state.update_one(
+                    {"_id": f"churn_{symbol}"},
+                    {"$set": {"rebuy_until": datetime.utcnow() + timedelta(hours=24), "sold_at": datetime.utcnow()}},
+                    upsert=True,
+                )
             else:
                 from app.services.alpaca_trader import LAST_ALPACA_ERROR
                 result["error"] = LAST_ALPACA_ERROR or "close_failed"
