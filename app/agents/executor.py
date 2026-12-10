@@ -306,6 +306,13 @@ class Executor(BaseAgent):
         result = {"symbol": symbol, "side": "sell", "success": False}
 
         try:
+            open_orders = await get_orders(status="open", limit=100) or []
+            for order in open_orders:
+                if order.get("symbol") == symbol and order.get("side") == "sell" and order.get("id"):
+                    await cancel_order(order["id"])
+            if any(o.get("symbol") == symbol and o.get("side") == "sell" for o in open_orders):
+                import asyncio
+                await asyncio.sleep(0.6)
             if qty and float(qty) > 0:
                 from app.services.alpaca_trader import close_position_partial
                 order = await close_position_partial(symbol, float(qty))
@@ -319,7 +326,8 @@ class Executor(BaseAgent):
                     "filled_qty": order.get("filled_qty"),
                 })
             else:
-                result["error"] = "close_failed"
+                from app.services.alpaca_trader import LAST_ALPACA_ERROR
+                result["error"] = LAST_ALPACA_ERROR or "close_failed"
         except Exception as e:
             result["error"] = str(e)
             print(f"  SELL error {symbol}: {e}")
