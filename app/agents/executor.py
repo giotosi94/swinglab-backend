@@ -5,9 +5,10 @@ async def _send_chart(symbol, levels, quality, status):
         from app.services.telegram_bot import send_telegram_photo
         from app.db.mongodb import get_db
         db = get_db()
-        doc = await db.assets.find_one({"ticker": symbol}, {"bars": 1})
+        doc = await db.stock_bars.find_one({"ticker": symbol}, {"bars": {"$slice": -180}})
         bars = (doc or {}).get("bars") or []
-        img = render_chart(symbol, bars, levels)
+        rendered = render_chart(symbol, bars, levels)
+        img = rendered[0] if isinstance(rendered, tuple) else rendered
         if img:
             caption = build_caption(symbol, levels, quality, status)
             await send_telegram_photo(img, caption)
@@ -243,7 +244,15 @@ class Executor(BaseAgent):
                     if tp and sl and filled_qty > 0:
                         brackets = await place_brackets_after_fill(symbol, filled_qty, float(tp), float(sl))
                         result["brackets"] = brackets
-                    await _send_chart(symbol, {"entry": avg_price, "stop": sl, "t1": tp, "poc": trade.get("poc")}, trade.get("rebound_quality"), "FILLED")
+                    if str(trade.get("channel") or "").upper() == "MAX":
+                        await _send_chart(symbol, {
+                            "entry": avg_price,
+                            "stop": sl,
+                            "t1": trade.get("target_price") or tp,
+                            "t2": trade.get("target_t2"),
+                            "t3": trade.get("target_t3"),
+                            "poc": trade.get("poc"),
+                        }, trade.get("rebound_quality"), "FILLED")
                 else:
                     # Pending — registra per reconcile
                     db = get_db()
@@ -419,13 +428,32 @@ class Executor(BaseAgent):
                 if res.get("success"):
                     executed_buys.append(res)
                     channel = str(buy.get("channel") or "ALPHA").upper()
-                    await db.trade_history.update_one(
+                    fields = {
+                        "channel": channel,
+                        "setup_type": buy.get("setup_type") or "unknown",
+                        "target_price": buy.get("target_price"),
+                        "target_t2": buy.get("target_t2"),
+                        "target_t3": buy.get("target_t3"),
+                        "target_source": buy.get("target_source"),
+                        "stop_loss": buy.get("stop_loss"),
+                    }
+                    fields = {k: v for k, v in fields.items() if v not in (None, "", 0)}
+                    fields["channel"] = channel
+                    written = await db.trade_history.update_one(
                         {"ticker": res.get("symbol"), "side": "buy", "sell_linked": {"$ne": True}},
-                        {"$set": {
-                            "channel": channel,
-                            "setup_type": buy.get("setup_type") or "unknown",
-                        }},
+                        {"$set": fields},
                     )
+                    if written.matched_count == 0 and res.get("status") == "filled":
+                        await db.trade_history.insert_one({
+                            "ticker": res.get("symbol"),
+                            "side": "buy",
+                            "entry_price": res.get("filled_avg_price"),
+                            "shares": res.get("filled_qty"),
+                            "sell_linked": False,
+                            "date": datetime.utcnow(),
+                            "source": "executor_fill",
+                            **fields,
+                        })
                     if params.get("notify_on_fill") and res.get("status") == "filled":
                         await send_telegram(
                             f"🟢 BUY {res.get('symbol')} qty={res.get('filled_qty')} @ ${res.get('filled_avg_price', 0):.2f}"

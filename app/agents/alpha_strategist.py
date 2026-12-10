@@ -1244,6 +1244,9 @@ class AlphaStrategist(BaseAgent):
             target_pct = min(40.0, max(8.0, atr_pct * 4.0))
             stop_loss = price * (1 - stop_pct / 100)
             target_price = price * (1 + target_pct / 100)
+            target_t2 = price * (1 + min(50.0, target_pct * 1.5) / 100)
+            target_t3 = price * (1 + min(60.0, target_pct * 2.0) / 100)
+            target_source = "trend"
             rows.append({
                 "ticker": ticker,
                 "channel": "TREND",
@@ -1360,34 +1363,34 @@ class AlphaStrategist(BaseAgent):
             sent = 0
             seeded = await db.agent_state.find_one({"_id": "telegram_arm_seed"})
             for c in max_live_candidates:
+                if str(c.get("channel") or "").upper() != "MAX":
+                    continue
                 status = c.get("max_plan_status") or c.get("status")
                 if status not in ("ARMED", "TRIGGERED"):
                     continue
-                trigger = round(float(c.get("max_trigger_price") or c.get("price") or 0), 2)
-                key = f"{c['ticker']}:{status}:{trigger}"
+                alert_id = f"{c['ticker']}:{status}"
                 if not seeded:
                     await db.telegram_alerts.update_one(
-                        {"_id": key},
-                        {"$set": {"ticker": c["ticker"], "status": status, "trigger": trigger, "sent_at": datetime.utcnow(), "seeded": True}},
+                        {"_id": alert_id},
+                        {"$set": {"ticker": c["ticker"], "status": status, "sent_at": datetime.utcnow(), "seeded": True}},
                         upsert=True,
                     )
                     continue
-                if sent >= 2 or await db.telegram_alerts.find_one({"_id": key}):
+                if sent >= 2 or await db.telegram_alerts.find_one({"ticker": c["ticker"], "status": status}):
                     continue
                 doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": 1})
                 bars = (doc or {}).get("bars") or []
                 from app.services.structure_targets import structural_ladder
-                side = "short" if c.get("channel") == "SHORT" or c.get("side") == "short" else "long"
                 price = float(c.get("price") or 0)
-                ladder = structural_ladder(bars, price, price, side)
+                ladder = structural_ladder(bars, price, price, "long")
                 levels = {
                     "entry": {"price": price, "label": "Entry"},
                     "stop": {"price": c.get("stop_loss"), "label": "Stop"},
                 }
-                for key in ("t1", "t2", "t3", "moon"):
-                    slot = ladder.get(key) or {}
+                for slot_name in ("t1", "t2", "t3", "moon"):
+                    slot = ladder.get(slot_name) or {}
                     if slot.get("price"):
-                        levels[key] = slot
+                        levels[slot_name] = slot
                 img, poc = render_chart(c["ticker"], bars, levels)
                 if poc:
                     levels["poc"] = poc
@@ -1401,8 +1404,8 @@ class AlphaStrategist(BaseAgent):
                 if not ok:
                     continue
                 await db.telegram_alerts.update_one(
-                    {"_id": key},
-                    {"$set": {"ticker": c["ticker"], "status": status, "trigger": trigger, "sent_at": datetime.utcnow()}},
+                    {"_id": alert_id},
+                    {"$set": {"ticker": c["ticker"], "status": status, "sent_at": datetime.utcnow()}},
                     upsert=True,
                 )
                 sent += 1
