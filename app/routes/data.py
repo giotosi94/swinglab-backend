@@ -477,6 +477,34 @@ async def get_market_data():
     return result
 
 
+MACRO_TAPE = (
+    "SPY", "QQQ", "IWM", "DIA", "RSP",
+    "GLD", "SLV", "USO", "TLT", "HYG", "VXX",
+)
+
+
+@router.get("/macro-live")
+async def macro_live():
+    """Prezzi live del pannello macro. Pochi simboli, snapshot Alpaca."""
+    quotes = await get_live_prices(list(MACRO_TAPE)) or {}
+    rows = []
+    newest = None
+    for sym in MACRO_TAPE:
+        quote = quotes.get(sym)
+        if not quote or not quote.get("price"):
+            continue
+        rows.append({"symbol": sym, **quote})
+        trade_time = quote.get("trade_time")
+        if trade_time and (newest is None or trade_time > newest):
+            newest = trade_time
+    return {
+        "quotes": rows,
+        "updated_at": newest or _dt.utcnow().isoformat(),
+        "fetched_at": _dt.utcnow().isoformat(),
+        "count": len(rows),
+    }
+
+
 @router.get("/live")
 async def live_prices():
     db = get_db()
