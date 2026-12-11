@@ -1320,30 +1320,52 @@ class AlphaStrategist(BaseAgent):
         await self._apply_chart_targets(db, max_live_candidates, "long")
 
 
-        # Short channel (metals + indices) — Max Short + macro dump gate
+        # Short channel (metals + indices) — Max Short + macro dump gate.
+        # La scansione principale esclude max_strategy per la memoria.
+        # Questi sette li rilegge interi, altrimenti il POC calcolato non arriva allo short.
+        short_tickers = ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP", "TLT", "VIX", "VXX", "USO")
+        short_rows = await db.assets.find(
+            {"ticker": {"$in": list(short_tickers)}},
+            {
+                "ticker": 1, "price": 1, "close": 1, "rsi": 1,
+                "ema20": 1, "ema50": 1, "ema200": 1,
+                "poc_price": 1, "value_area_high": 1, "relative_volume": 1,
+                "change_5d": 1, "return_5d": 1, "change_10d": 1, "return_10d": 1,
+                "spike_20d": 1, "return_20d": 1, "high_20": 1, "low_20": 1,
+                "body_pct": 1, "close_position": 1, "z_score": 1,
+                "max_strategy.profiles.poc60": 1,
+                "max_strategy.atr14": 1,
+                "max_strategy.failed_spikes_above_poc": 1,
+                "max_strategy.rounding_top": 1,
+                "max_strategy.siffredi_bearish": 1,
+                "max_strategy.retest_poc": 1,
+            },
+        ).to_list(len(short_tickers))
+        short_docs = {row["ticker"]: row for row in short_rows}
         short_prices = {}
-        for t in ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP", "TLT", "VIX", "VXX", "USO"):
-            a = assets_map.get(t) or {}
+        for t in short_tickers:
+            a = short_docs.get(t) or assets_map.get(t) or {}
             ind = a.get("indicators") or {}
             ms = a.get("max_strategy") or {}
+            poc60 = (ms.get("profiles") or {}).get("poc60") or ms.get("poc60") or {}
             short_prices[t] = {
                 "price": a.get("price") or a.get("close"),
                 "rsi": ind.get("rsi") or a.get("rsi"),
-                "ema20": ind.get("ema20"),
-                "ema50": ind.get("ema50"),
-                "ema200": ind.get("ema200"),
-                "atr": ind.get("atr"),
-                "poc": (ms.get("poc60") or {}).get("poc") or ms.get("poc"),
-                "vah": (ms.get("poc60") or {}).get("vah"),
+                "ema20": ind.get("ema20") or a.get("ema20"),
+                "ema50": ind.get("ema50") or a.get("ema50"),
+                "ema200": ind.get("ema200") or a.get("ema200"),
+                "atr": ind.get("atr") or ms.get("atr14"),
+                "poc": poc60.get("poc") or ms.get("poc") or a.get("poc_price"),
+                "vah": poc60.get("vah") or (ms.get("poc60") or {}).get("vah") or a.get("value_area_high"),
                 "change_5d": a.get("change_5d") or a.get("return_5d"),
                 "change_10d": a.get("change_10d") or a.get("return_10d"),
                 "spike_20d": a.get("spike_20d") or a.get("return_20d"),
-                "volume_ratio": ind.get("volume_ratio") or a.get("volume_ratio"),
+                "volume_ratio": ind.get("volume_ratio") or a.get("volume_ratio") or a.get("relative_volume"),
                 "failed_spikes_above_poc": ms.get("failed_spikes_above_poc"),
                 "rounding_top": ms.get("rounding_top"),
                 "siffredi_bearish": ms.get("siffredi_bearish"),
                 "retest_poc": ms.get("retest_poc"),
-                "poc_migration_up": ((ms.get("poc60") or {}).get("migration") == "UP"),
+                "poc_migration_up": poc60.get("migration") == "UP" or ((ms.get("poc60") or {}).get("migration") == "UP"),
                 "z_score": ind.get("z_score") or a.get("z_score"),
                 "high_20": a.get("high_20") or ind.get("high_20"),
                 "low_20": a.get("low_20") or ind.get("low_20"),

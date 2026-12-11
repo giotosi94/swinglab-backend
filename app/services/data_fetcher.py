@@ -260,7 +260,7 @@ async def backfill_long_history(target_bars=750, max_concurrent=4):
     target_bars = max(300, min(int(target_bars), MAX_STORED_BARS))
     db = get_db()
     job_id = f"stock_bars_{target_bars}"
-    symbols = sorted(set([ticker for tickers in SECTOR_STOCKS.values() for ticker in tickers] + list(SECTOR_MAP.keys()) + ["SPY", "QQQ", "IWM", "DIA"]))
+    symbols = sorted(set([ticker for tickers in SECTOR_STOCKS.values() for ticker in tickers] + list(SECTOR_MAP.keys()) + ["SPY", "QQQ", "IWM", "DIA", "RSP", "GLD", "SLV"]))
     await db.backfill_jobs.update_one({"_id": job_id}, {"$set": {"status": "running", "target_bars": target_bars, "total": len(symbols), "processed": 0, "completed": 0, "skipped": 0, "failed": 0, "started_at": datetime.utcnow(), "updated_at": datetime.utcnow(), "errors": []}}, upsert=True)
     semaphore = asyncio.Semaphore(max(1, min(int(max_concurrent), 8)))
     async with httpx.AsyncClient(timeout=45) as client:
@@ -1467,6 +1467,17 @@ async def fetch_and_analyze_stocks(force=False):
             all_tickers.append(ticker)
             ticker_to_sector[ticker] = sector_code
 
+    # Metalli e indici: stesso motore delle azioni (profilo volumi, POC, Max).
+    # Non sono nel paniere settoriale, ma senza questo giro lo short non ha dati.
+    for ticker, sector_code in (
+        ("GLD", "METALS"), ("SLV", "METALS"),
+        ("SPY", "INDEX"), ("QQQ", "INDEX"), ("IWM", "INDEX"),
+        ("DIA", "INDEX"), ("RSP", "INDEX"),
+    ):
+        if ticker not in ticker_to_sector:
+            all_tickers.append(ticker)
+            ticker_to_sector[ticker] = sector_code
+
     total = len(all_tickers)
     print(f"  Total stocks: {total}")
 
@@ -1476,6 +1487,32 @@ async def fetch_and_analyze_stocks(force=False):
     start_bars_repair_budget(80)
 
     async with httpx.AsyncClient(timeout=30) as client:
+        for ticker in ("GLD", "SLV", "SPY", "QQQ", "IWM", "DIA", "RSP"):
+            current = await db.stock_bars.find_one({"ticker": ticker}, {"bars": 1})
+            if len((current or {}).get("bars") or []) >= 140:
+                continue
+            try:
+                fetched = await fetch_long_history_symbol(client, ticker, 750)
+                if not fetched:
+                    print(f"  {ticker}: storico corto, niente barre lunghe")
+                    continue
+                merged = {bar["date"]: bar for bar in (current or {}).get("bars") or [] if bar.get("date")}
+                merged.update({bar["date"]: bar for bar in fetched if bar.get("date")})
+                bars = sorted(merged.values(), key=lambda item: item["date"])[-MAX_STORED_BARS:]
+                await db.stock_bars.update_one(
+                    {"ticker": ticker},
+                    {"$set": {
+                        "ticker": ticker,
+                        "bars": bars,
+                        "last_bar_date": bars[-1]["date"],
+                        "updated_at": datetime.utcnow(),
+                    }},
+                    upsert=True,
+                )
+                print(f"  {ticker}: storico portato a {len(bars)} barre")
+            except Exception as error:
+                print(f"  {ticker}: storico non aggiornato ({error})")
+
         for batch_num in range(0, total, batch_size):
             batch = all_tickers[batch_num:batch_num + batch_size]
             batch_idx = batch_num // batch_size + 1
@@ -1513,6 +1550,10 @@ async def fetch_and_analyze_stocks(force=False):
                 asset_doc = analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=prev_pos, df_4h=bars_4h_map.get(ticker), cycle_context=cycle_map.get(ticker))
                 if asset_doc:
                     asset_doc["cycle_context"] = cycle_map.get(ticker)
+                    if sector_code == "METALS":
+                        asset_doc["asset_class"] = "commodity_etf"
+                    elif sector_code == "INDEX":
+                        asset_doc["asset_class"] = "index"
                     await db.assets.update_one({"ticker": ticker}, {"$set": asset_doc}, upsert=True)
                     await sync_max_plan(db, asset_doc, df)
                     results.append(asset_doc)
