@@ -424,6 +424,8 @@ class Executor(BaseAgent):
         for sell in approved_sells:
             try:
                 res = await self._execute_sell(sell)
+                if res.get("error") == "crash_deploy_hold":
+                    continue
                 if res.get("success"):
                     executed_sells.append(res)
                     if params.get("notify_on_fill"):

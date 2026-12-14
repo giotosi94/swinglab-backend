@@ -701,6 +701,8 @@ class AlphaStrategist(BaseAgent):
 
         for p in positions:
             symbol = p.get("symbol")
+            if symbol == "SPY":
+                continue
             asset = assets_map.get(symbol)
             if not asset:
                 continue
