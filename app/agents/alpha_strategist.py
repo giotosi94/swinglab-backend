@@ -1344,6 +1344,11 @@ class AlphaStrategist(BaseAgent):
             },
         ).to_list(len(short_tickers))
         short_docs = {row["ticker"]: row for row in short_rows}
+        bar_docs = await db.stock_bars.find(
+            {"ticker": {"$in": list(short_tickers)}},
+            {"ticker": 1, "bars": {"$slice": -40}},
+        ).to_list(len(short_tickers))
+        bars_by_ticker = {row["ticker"]: row.get("bars") or [] for row in bar_docs}
         short_prices = {}
         for t in short_tickers:
             a = short_docs.get(t) or assets_map.get(t) or {}
@@ -1373,6 +1378,7 @@ class AlphaStrategist(BaseAgent):
                 "low_20": a.get("low_20") or ind.get("low_20"),
                 "body_pct": ind.get("body_pct") or a.get("body_pct"),
                 "close_position": ind.get("close_position") or a.get("close_position"),
+                "bars": bars_by_ticker.get(t) or [],
             }
         short_candidates = build_short_candidates(market_ctx, short_prices, params)
         await self._apply_chart_targets(db, short_candidates, "short")

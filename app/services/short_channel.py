@@ -7,7 +7,7 @@ Disabled by default.
 from datetime import datetime
 
 SHORT_METALS = ("GLD", "SLV")
-SHORT_INDICES = ("SPY", "QQQ", "IWM", "DIA", "RSP")
+SHORT_INDICES = ("QQQ", "IWM", "DIA", "RSP")
 SHORT_UNIVERSE = SHORT_METALS + SHORT_INDICES
 LIQUID_ETF = ("SPY", "QQQ", "GLD", "TLT", "IWM")
 
@@ -113,35 +113,96 @@ def _poisson_ok(info: dict) -> bool:
 
 
 
+def compute_short_structure(bars, poc=0.0) -> dict:
+    """Real short structure from daily bars. Retest is optional."""
+    if not bars or len(bars) < 20:
+        return {}
+    recent = bars[-40:]
+
+    def _bar(bar, *keys):
+        for key in keys:
+            if bar.get(key) not in (None, ""):
+                return _f(bar.get(key))
+        return 0.0
+
+    highs = [_bar(b, "h", "high", "High") for b in recent]
+    lows = [_bar(b, "l", "low", "Low") for b in recent]
+    closes = [_bar(b, "c", "close", "Close") for b in recent]
+    opens = [_bar(b, "o", "open", "Open") for b in recent]
+    if min(highs[-20:] + lows[-20:] + closes[-20:]) <= 0:
+        return {}
+
+    high, low, close, open_ = highs[-1], lows[-1], closes[-1], opens[-1]
+    span = high - low
+    body_pct = abs(close - open_) / span if span > 0 else 0.0
+    close_pos = (close - low) / span if span > 0 else 0.5
+    high_20 = max(highs[-20:])
+    low_20 = min(lows[-20:])
+
+    failed = 0
+    if poc > 0:
+        for idx in range(-20, 0):
+            if highs[idx] > poc and closes[idx] < poc:
+                failed += 1
+
+    # Retest: a recent bar tagged the POC and price pulled back. Bonus, not required.
+    retest = False
+    if poc > 0:
+        for idx in range(-8, 0):
+            if abs(highs[idx] - poc) / poc <= 0.012 and close < highs[idx]:
+                retest = True
+                break
+
+    swings = []
+    for idx in range(2, len(highs) - 2):
+        if highs[idx] >= max(highs[idx - 2:idx]) and highs[idx] >= max(highs[idx + 1:idx + 3]):
+            swings.append((idx, highs[idx]))
+    head_shoulders = False
+    if len(swings) >= 3:
+        left, head, right = swings[-3], swings[-2], swings[-1]
+        head_shoulders = (
+            head[1] > left[1]
+            and head[1] > right[1]
+            and right[1] >= left[1] * 0.97
+            and close < right[1]
+        )
+
+    pos = (close - low_20) / (high_20 - low_20) if high_20 > low_20 else 0.5
+    rounding = pos > 0.7 and max(highs[-5:]) < high_20 * 0.995
+    siffredi = body_pct > 0.6 and close_pos < 0.25 and close < open_
+
+    return {
+        "high_20": round(high_20, 4),
+        "low_20": round(low_20, 4),
+        "body_pct": round(body_pct, 3),
+        "close_position": round(close_pos, 3),
+        "failed_spikes_above_poc": failed,
+        "retest_poc": retest,
+        "head_and_shoulders": head_shoulders,
+        "rounding_top": rounding,
+        "siffredi_bearish": siffredi,
+    }
+
+
 def derive_short_features(info: dict) -> dict:
-    """Compute short features from price/volume data when Max doesn't provide them."""
+    """Short features from real bars. Retest is a condition, not a gate."""
+    structure = compute_short_structure(info.get("bars") or [], _f(info.get("poc")))
     out = {
-        "failed_spikes_above_poc": int(info.get("failed_spikes_above_poc") or 0),
-        "rounding_top": bool(info.get("rounding_top")),
-        "siffredi_bearish": bool(info.get("siffredi_bearish")),
-        "retest_poc": bool(info.get("retest_poc")),
+        "failed_spikes_above_poc": int(structure.get("failed_spikes_above_poc") or info.get("failed_spikes_above_poc") or 0),
+        "rounding_top": bool(structure.get("rounding_top") or info.get("rounding_top")),
+        "siffredi_bearish": bool(structure.get("siffredi_bearish") or info.get("siffredi_bearish")),
+        "retest_poc": bool(structure.get("retest_poc") or info.get("retest_poc")),
+        "head_and_shoulders": bool(structure.get("head_and_shoulders") or info.get("head_and_shoulders")),
         "poc_migration_up": bool(info.get("poc_migration_up")),
     }
-    # If already provided, keep them
-    if any([out["failed_spikes_above_poc"], out["rounding_top"], out["siffredi_bearish"]]):
+    if structure:
         return out
-    # Derive lightweight proxies from available fields
     price = _f(info.get("price"))
-    poc = _f(info.get("poc"))
     high_20 = _f(info.get("high_20"))
     low_20 = _f(info.get("low_20"))
-    body_pct = _f(info.get("body_pct"))
-    close_pos = _f(info.get("close_position"))  # 0=low, 1=high
     if high_20 > 0 and low_20 > 0 and price > 0:
-        # Rounding proxy: price near high of range but not making new highs
         pos = (price - low_20) / (high_20 - low_20) if high_20 > low_20 else 0.5
         out["rounding_top"] = pos > 0.75
-    if poc > 0 and high_20 > poc and price < poc:
-        out["failed_spikes_above_poc"] = 2
-    if body_pct > 0.6 and close_pos < 0.25 and price < poc:
-        out["siffredi_bearish"] = True
-    if poc > 0 and abs(price - poc) / price < 0.008 and price < poc:
-        out["retest_poc"] = True
     return out
 
 def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list:
@@ -159,6 +220,8 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
     candidates = []
 
     for ticker in SHORT_UNIVERSE:
+        if ticker == "SPY":
+            continue
         info = prices.get(ticker) or {}
         price = _f(info.get("price"))
         if price <= 0:
@@ -178,16 +241,19 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
         rounding = feats["rounding_top"]
         siffredi = feats["siffredi_bearish"]
         retest = feats["retest_poc"]
+        head_shoulders = feats["head_and_shoulders"]
         poc_shift_up = feats["poc_migration_up"]
 
-        # Quality ingredients
+        # Retest is a bonus. Head and shoulders or a rejection candle can stand alone.
         score = 0
         if rounding:
             score += 20
         if failed_spikes >= 2:
             score += 15
-        if poc > 0 and price < poc:
-            score += 15
+        elif failed_spikes == 1:
+            score += 8
+        if head_shoulders:
+            score += 25
         if siffredi:
             score += 25
         if retest:
@@ -221,7 +287,7 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
         if rr < 1.0:
             continue
 
-        state = "RETEST" if retest else "TRIGGERED" if siffredi else "ARMED" if failed_spikes >= 2 else "DETECTED"
+        state = "RETEST" if retest else "TRIGGERED" if (siffredi or head_shoulders) else "ARMED" if failed_spikes >= 2 else "DETECTED"
 
         candidates.append({
             "ticker": ticker,
@@ -240,6 +306,8 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
             "dump_score": dump["score"],
             "dump_reasons": dump["reasons"],
             "excess_up": excess["excess_up"],
+            "head_and_shoulders": head_shoulders,
+            "retest_poc": retest,
             "confluence": min(95, score),
             "conditional": state in ("DETECTED", "ARMED"),
             "created_at": datetime.utcnow().isoformat(),
