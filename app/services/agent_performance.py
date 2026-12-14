@@ -117,13 +117,13 @@ async def evaluate_max(db, lookback_days: int = 90) -> dict:
 
 
 
-async def evaluate_executed(db, lookback_days: int = 90) -> dict:
-    """P&L reale per agente, dalle vendite chiuse. Non tocca ordini né strategia."""
+async def evaluate_executed(db, lookback_days: int = 0) -> dict:
+    """P&L reale per agente, da tutte le vendite chiuse in Mongo. Non tocca ordini né strategia."""
     from app.services.structure_targets import position_strategy
-    cutoff = datetime.utcnow() - timedelta(days=lookback_days)
-    sells = await db.trade_history.find(
-        {"side": "sell", "date": {"$gte": cutoff}}
-    ).to_list(1000)
+    query = {"side": "sell"}
+    if lookback_days and lookback_days > 0:
+        query["date"] = {"$gte": datetime.utcnow() - timedelta(days=lookback_days)}
+    sells = await db.trade_history.find(query).sort("date", -1).to_list(5000)
     books = {}
     for sell in sells:
         buy = await db.trade_history.find_one(
@@ -156,7 +156,7 @@ async def evaluate_executed(db, lookback_days: int = 90) -> dict:
             "avg_pnl_pct": round(sum(book["pnl_pct"]) / n, 2) if n else 0,
             "total_pnl_dollar": round(book["pnl_dollar"], 2),
         })
-    return {"lookback_days": lookback_days, "trades": len(sells), "books": rows}
+    return {"lookback_days": lookback_days or "all", "trades": len(sells), "books": rows}
 
 async def run_performance_job(lookback_days: int = 90) -> dict:
     db = get_db()
@@ -169,7 +169,7 @@ async def run_performance_job(lookback_days: int = 90) -> dict:
     except Exception as e:
         max_ = {"error": str(e)}
     try:
-        executed = await evaluate_executed(db, lookback_days)
+        executed = await evaluate_executed(db, 0)
     except Exception as e:
         executed = {"error": str(e)}
     result = {
