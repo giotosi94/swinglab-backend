@@ -8,7 +8,7 @@ from app.services.data_fetcher import (
     calc_rsi, calc_ema, calc_macd, calc_volume_profile,
     calc_setup_score, detect_setup_type,
     detect_candlestick_patterns, get_pattern_score_bonus,
-    fetch_bars, ALPACA_HEADERS
+    fetch_bars, ALPACA_HEADERS, build_where_we_are
 )
 
 
@@ -110,6 +110,11 @@ async def search_and_analyze_stock(ticker):
                 "updated_at": datetime.utcnow(),
                 "source": "search",
             }
+            ctx = await db.market_context.find_one({"_id": "latest"}) or {}
+            asset_doc["where_we_are"] = build_where_we_are(
+                ticker, price, poc, va_high, va_low,
+                regime=ctx.get("market_regime"),
+            )
 
             # Preserve LLM analysis if exists
             existing = await db.assets.find_one({"ticker": ticker}, {"llm_analysis": 1, "llm_analysis_at": 1})

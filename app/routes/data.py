@@ -1324,3 +1324,39 @@ async def max_short_shadow():
     doc = await db.agent_state.find_one({"_id": "max_short_shadow"}) or {}
     doc.pop("_id", None)
     return doc
+
+
+@router.get("/where-we-are")
+async def where_we_are(ticker: str = Query(None)):
+    """Location state for one ticker, or every open position."""
+    from app.services.data_fetcher import build_where_we_are
+    from app.services.alpaca_trader import get_positions
+
+    db = get_db()
+    regime = ((await db.market_context.find_one({"_id": "latest"})) or {}).get("market_regime") or "NEUTRAL"
+
+    async def one(symbol):
+        asset = await db.assets.find_one({"ticker": symbol}) or {}
+        cycle = asset.get("cycle_context") or {}
+        price = asset.get("price")
+        if not price:
+            return None
+        return build_where_we_are(
+            symbol, price, asset.get("poc_price"),
+            asset.get("value_area_high"), asset.get("value_area_low"),
+            cycle, regime,
+        )
+
+    if ticker:
+        state = await one(ticker.upper())
+        if not state:
+            return {"error": "not_found", "ticker": ticker.upper()}
+        return state
+
+    positions = await get_positions() or []
+    rows = []
+    for pos in positions:
+        state = await one(pos.get("symbol"))
+        if state:
+            rows.append(state)
+    return {"regime": regime, "count": len(rows), "rows": rows}

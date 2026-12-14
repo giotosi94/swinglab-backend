@@ -739,8 +739,24 @@ async def positions_detail():
         reward = abs(target - current_price) if target > 0 else 0
         rr = round(reward / risk, 2) if risk > 0 else 0
 
+        asset = await db.assets.find_one(
+            {"ticker": symbol},
+            {"price": 1, "poc_price": 1, "value_area_high": 1, "value_area_low": 1, "cycle_context": 1, "where_we_are": 1},
+        ) or {}
+        from app.services.data_fetcher import build_where_we_are
+        where = build_where_we_are(
+            symbol,
+            current_price or asset.get("price"),
+            asset.get("poc_price"),
+            asset.get("value_area_high"),
+            asset.get("value_area_low"),
+            asset.get("cycle_context"),
+            ((await db.market_context.find_one({"_id": "latest"})) or {}).get("market_regime"),
+        ) if (current_price or asset.get("price")) else asset.get("where_we_are")
+
         detailed.append({
             "ticker": symbol,
+            "where_we_are": where,
             "qty": qty,
             "entry_price": round(entry_price, 2),
             "current_price": round(current_price, 2),

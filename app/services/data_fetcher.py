@@ -933,7 +933,56 @@ async def fetch_bars(client, symbol):
 # STOCK ANALYSIS
 # ============================================
 
-def analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=None, df_4h=None, cycle_context=None):
+
+def build_where_we_are(ticker, price, poc, va_high, va_low, cycle_context=None, regime=None):
+    """One location state for every strategy. Not a signal."""
+    price = float(price or 0)
+    poc = float(poc or 0)
+    va_high = float(va_high or 0)
+    va_low = float(va_low or 0)
+    regime = str(regime or "NEUTRAL").upper()
+    cycle = cycle_context or {}
+    zone = cycle.get("zone") or "UNKNOWN"
+    position_pct = cycle.get("position_pct")
+    drawdown = cycle.get("drawdown_from_high_pct")
+
+    if price <= 0 or poc <= 0:
+        poc_side, poc_dist = "UNKNOWN", None
+    elif va_low > 0 and va_high > va_low and va_low <= price <= va_high:
+        poc_side, poc_dist = "INSIDE_VALUE", round((price - poc) / poc * 100, 1)
+    elif price > poc:
+        poc_side, poc_dist = "ABOVE", round((price - poc) / poc * 100, 1)
+    else:
+        poc_side, poc_dist = "BELOW", round((price - poc) / poc * 100, 1)
+
+    bits = [regime]
+    if poc_side == "ABOVE":
+        bits.append(f"{poc_dist}% sopra il POC")
+    elif poc_side == "BELOW":
+        bits.append(f"{abs(poc_dist)}% sotto il POC")
+    elif poc_side == "INSIDE_VALUE":
+        bits.append("dentro l'area di valore")
+    else:
+        bits.append("POC assente")
+    if zone != "UNKNOWN":
+        bits.append(f"zona {zone}")
+    if drawdown is not None:
+        bits.append(f"{drawdown}% dal massimo di ciclo")
+
+    return {
+        "ticker": ticker,
+        "macro": regime,
+        "poc_side": poc_side,
+        "poc_distance_pct": poc_dist,
+        "cycle_zone": zone,
+        "cycle_position_pct": position_pct,
+        "drawdown_from_high_pct": drawdown,
+        "line": f"{ticker}: " + ", ".join(bits),
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+
+
+def analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=None, df_4h=None, cycle_context=None, regime=None):
     if df is None or len(df) < 20:
         return None
     close = df["Close"]; volume = df["Volume"]; high = df["High"]; low = df["Low"]
@@ -999,6 +1048,7 @@ def analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=None
         "max_strategy": max_strategy,
         "high_52w": high_52w, "low_52w": low_52w, "pct_from_high": pct_from_high,
         "pct_from_low": pct_from_low, "range_position": range_position,
+        "where_we_are": build_where_we_are(ticker, price, poc, va_high, va_low, cycle_context, regime),
         "data_status": "FRESH", "data_eligible": True,
         "last_bar_date": df["datetime"].iloc[-1].strftime("%Y-%m-%d"),
         "calendar_days_old": (datetime.utcnow().date() - df["datetime"].iloc[-1].date()).days,
@@ -1484,6 +1534,7 @@ async def fetch_and_analyze_stocks(force=False):
     batch_size = 20
     results = []
     cycle_budget = CycleBudget()
+    market_regime = ((await db.market_context.find_one({"_id": "latest"})) or {}).get("market_regime") or "NEUTRAL"
     start_bars_repair_budget(80)
 
     async with httpx.AsyncClient(timeout=30) as client:
@@ -1547,7 +1598,7 @@ async def fetch_and_analyze_stocks(force=False):
                 # 🆕 Leggi la posizione POC precedente dal DB (per lo shift persistente)
                 prev_doc = await db.assets.find_one({"ticker": ticker}, {"poc_shift": 1})
                 prev_pos = (prev_doc or {}).get("poc_shift", {}).get("poc_position")
-                asset_doc = analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=prev_pos, df_4h=bars_4h_map.get(ticker), cycle_context=cycle_map.get(ticker))
+                asset_doc = analyze_stock(ticker, df, sector_code, sector_scores, prev_poc_position=prev_pos, df_4h=bars_4h_map.get(ticker), cycle_context=cycle_map.get(ticker), regime=market_regime)
                 if asset_doc:
                     asset_doc["cycle_context"] = cycle_map.get(ticker)
                     if sector_code == "METALS":
