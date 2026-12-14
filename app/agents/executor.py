@@ -143,6 +143,33 @@ class Executor(BaseAgent):
                     sl = doc.get("stop_loss")
                     if tp and sl and qty > 0:
                         await place_brackets_after_fill(symbol, qty, tp, sl)
+                    channel = str(doc.get("channel") or "").upper()
+                    fields = {
+                        "channel": channel,
+                        "setup_type": doc.get("setup_type") or "unknown",
+                        "stop_loss": doc.get("stop_loss"),
+                        "target_price": doc.get("target_price"),
+                        "target_t2": doc.get("target_t2"),
+                        "target_t3": doc.get("target_t3"),
+                    }
+                    fields = {k: v for k, v in fields.items() if v not in (None, "", 0)}
+                    if channel:
+                        fields["channel"] = channel
+                    written = await db.trade_history.update_one(
+                        {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
+                        {"$set": fields},
+                    )
+                    if written.matched_count == 0:
+                        await db.trade_history.insert_one({
+                            "ticker": symbol,
+                            "side": "buy",
+                            "entry_price": avg,
+                            "shares": qty,
+                            "sell_linked": False,
+                            "date": datetime.utcnow(),
+                            "source": "executor_reconcile",
+                            **fields,
+                        })
                     await db.pending_orders.update_one(
                         {"_id": doc["_id"]},
                         {"$set": {"status": "filled", "filled_qty": qty, "filled_avg_price": avg, "updated_at": datetime.utcnow()}}
@@ -263,6 +290,11 @@ class Executor(BaseAgent):
                         "notional": float(notional),
                         "take_profit": float(tp) if tp else None,
                         "stop_loss": float(sl) if sl else None,
+                        "channel": str(trade.get("channel") or "").upper(),
+                        "setup_type": trade.get("setup_type"),
+                        "target_price": trade.get("target_price"),
+                        "target_t2": trade.get("target_t2"),
+                        "target_t3": trade.get("target_t3"),
                         "status": "pending",
                         "created_at": datetime.utcnow(),
                     })

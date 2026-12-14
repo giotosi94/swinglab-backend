@@ -698,6 +698,15 @@ async def positions_detail():
             stop_loss = float(buy_trade.get("stop_loss", 0) or 0)
             target = float(buy_trade.get("target", 0) or 0)
             setup_type = buy_trade.get("setup_type", "unknown")
+            if not buy_trade.get("channel") and str(setup_type).lower() == "adopted":
+                alert = await db.telegram_alerts.find_one({"ticker": symbol})
+                if alert:
+                    await db.trade_history.update_one(
+                        {"_id": buy_trade["_id"]},
+                        {"$set": {"channel": "MAX", "setup_type": "max_confirmed"}},
+                    )
+                    buy_trade["channel"] = "MAX"
+                    setup_type = "max_confirmed"
             sector = buy_trade.get("sector", "unknown")
             confluence = buy_trade.get("confluence", 0)
             buy_date = buy_trade.get("date")

@@ -444,6 +444,8 @@ async def sync_fractional_stops():
             if updates:
                 await db.trade_history.update_one({"_id": buy["_id"]}, {"$set": updates})
         else:
+            alert = await db.telegram_alerts.find_one({"ticker": symbol})
+            channel = "MAX" if alert else ""
             await db.trade_history.insert_one({
                 "ticker": symbol,
                 "side": "buy",
@@ -454,7 +456,8 @@ async def sync_fractional_stops():
                 "adaptive_t1_pct": (levels.get("t1") or {}).get("pct"),
                 "adaptive_t2_pct": (levels.get("t2") or {}).get("pct"),
                 "adaptive_t3_pct": (levels.get("t3") or {}).get("pct"),
-                "setup_type": "adopted",
+                "setup_type": "max_confirmed" if channel == "MAX" else "adopted",
+                "channel": channel,
                 "confluence": 0,
                 "sell_linked": False,
                 "date": datetime.utcnow(),
