@@ -1360,3 +1360,19 @@ async def where_we_are(ticker: str = Query(None)):
         if state:
             rows.append(state)
     return {"regime": regime, "count": len(rows), "rows": rows}
+
+
+@router.post("/refresh-indices")
+async def refresh_indices():
+    """Refresh SPY/QQQ/RSP/IWM/DIA bars and regime prices from the daily close."""
+    from app.services.data_fetcher import refresh_index_bars
+    await refresh_index_bars()
+    db = get_db()
+    rows = await db.market_regime.find(
+        {"symbol": {"$in": ["SPY", "QQQ", "RSP", "IWM", "DIA"]}},
+        {"_id": 0, "symbol": 1, "price": 1, "change_pct": 1, "updated_at": 1},
+    ).to_list(10)
+    for row in rows:
+        if row.get("updated_at"):
+            row["updated_at"] = row["updated_at"].isoformat()
+    return {"ok": True, "rows": rows}

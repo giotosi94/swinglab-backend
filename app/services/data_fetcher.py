@@ -1653,10 +1653,11 @@ async def fetch_and_analyze_stocks(force=False):
 
 async def refresh_index_bars(symbols=None):
     """
-    Dedicated refresh for SPY/QQQ/RSP/IWM.
-    Updates stock_bars and market_regime so POC and regime use fresh data.
+    Dedicated refresh for the index tape.
+    Merges fresh SIP bars into the stored history and writes the official
+    daily close into market_regime. Does not replace the long history.
     """
-    symbols = symbols or ["SPY", "QQQ", "RSP", "IWM"]
+    symbols = symbols or ["SPY", "QQQ", "RSP", "IWM", "DIA"]
     db = get_db()
     async with httpx.AsyncClient(timeout=20) as client:
         for symbol in symbols:
@@ -1701,12 +1702,16 @@ async def refresh_index_bars(symbols=None):
                     ema20 = sum(closes[:20]) / 20
                     for c in closes[20:]:
                         ema20 = c * k + ema20 * (1 - k)
+                current = await db.stock_bars.find_one({"ticker": symbol}, {"bars": 1})
+                merged = {bar["date"]: bar for bar in (current or {}).get("bars") or [] if bar.get("date")}
+                merged.update({bar["date"]: bar for bar in normalized if bar.get("date")})
+                stored = sorted(merged.values(), key=lambda item: item["date"])[-MAX_STORED_BARS:]
                 await db.stock_bars.update_one(
                     {"ticker": symbol},
                     {"$set": {
                         "ticker": symbol,
-                        "bars": normalized,
-                        "last_bar_date": last["date"],
+                        "bars": stored,
+                        "last_bar_date": stored[-1]["date"],
                         "updated_at": datetime.utcnow(),
                     }},
                     upsert=True,
