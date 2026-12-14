@@ -115,6 +115,49 @@ async def evaluate_max(db, lookback_days: int = 90) -> dict:
     }
 
 
+
+
+async def evaluate_executed(db, lookback_days: int = 90) -> dict:
+    """P&L reale per agente, dalle vendite chiuse. Non tocca ordini né strategia."""
+    from app.services.structure_targets import position_strategy
+    cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+    sells = await db.trade_history.find(
+        {"side": "sell", "date": {"$gte": cutoff}}
+    ).to_list(1000)
+    books = {}
+    for sell in sells:
+        buy = await db.trade_history.find_one(
+            {"ticker": sell.get("ticker"), "side": "buy", "date": {"$lte": sell.get("date") or datetime.utcnow()}},
+            sort=[("date", -1)],
+        )
+        label = position_strategy(sell.get("ticker"), {**(buy or {}), **sell}) or "N/D"
+        entry = float(sell.get("entry_price") or (buy or {}).get("entry_price") or 0)
+        exit_p = float(sell.get("exit_price") or 0)
+        shares = float(sell.get("shares") or (buy or {}).get("shares") or 0)
+        pnl_pct = float(sell.get("pnl_pct") or 0)
+        if not pnl_pct and entry and exit_p:
+            pnl_pct = (exit_p - entry) / entry * 100
+        pnl_dollar = float(sell.get("pnl_dollar") or 0)
+        if not pnl_dollar and entry and exit_p and shares:
+            pnl_dollar = (exit_p - entry) * shares
+        book = books.setdefault(label, {"trades": 0, "wins": 0, "pnl_pct": [], "pnl_dollar": 0.0})
+        book["trades"] += 1
+        book["wins"] += int(pnl_pct > 0)
+        book["pnl_pct"].append(pnl_pct)
+        book["pnl_dollar"] += pnl_dollar
+    rows = []
+    for label, book in sorted(books.items(), key=lambda item: -item[1]["trades"]):
+        n = book["trades"]
+        rows.append({
+            "agent": label,
+            "trades": n,
+            "wins": book["wins"],
+            "win_rate": round(book["wins"] / n * 100, 1) if n else 0,
+            "avg_pnl_pct": round(sum(book["pnl_pct"]) / n, 2) if n else 0,
+            "total_pnl_dollar": round(book["pnl_dollar"], 2),
+        })
+    return {"lookback_days": lookback_days, "trades": len(sells), "books": rows}
+
 async def run_performance_job(lookback_days: int = 90) -> dict:
     db = get_db()
     try:
@@ -125,9 +168,14 @@ async def run_performance_job(lookback_days: int = 90) -> dict:
         max_ = await evaluate_max(db, lookback_days)
     except Exception as e:
         max_ = {"error": str(e)}
+    try:
+        executed = await evaluate_executed(db, lookback_days)
+    except Exception as e:
+        executed = {"error": str(e)}
     result = {
         "macro": macro,
         "max": max_,
+        "executed": executed,
         "computed_at": datetime.utcnow().isoformat(),
     }
     try:
