@@ -485,13 +485,32 @@ MACRO_TAPE = (
 
 @router.get("/macro-live")
 async def macro_live():
-    """Prezzi live del pannello macro. Pochi simboli, snapshot Alpaca."""
+    """Pannello macro. A mercato chiuso usa il close daily, lo stesso delle analisi.
+    A mercato aperto usa il prezzo live."""
+    from app.services.alpaca_trader import market_session_now
+    session = market_session_now()
+    closed = not session.get("is_regular")
     quotes = await get_live_prices(list(MACRO_TAPE)) or {}
+    closes = {}
+    if closed:
+        db = get_db()
+        rows_db = await db.market_regime.find(
+            {"symbol": {"$in": list(MACRO_TAPE)}},
+            {"_id": 0, "symbol": 1, "price": 1, "change_pct": 1, "updated_at": 1},
+        ).to_list(20)
+        closes = {row["symbol"]: row for row in rows_db if row.get("price")}
     rows = []
     newest = None
     for sym in MACRO_TAPE:
-        quote = quotes.get(sym)
-        if not quote or not quote.get("price"):
+        quote = dict(quotes.get(sym) or {})
+        official = closes.get(sym)
+        if closed and official:
+            quote["price"] = official["price"]
+            quote["change_pct"] = official.get("change_pct", quote.get("change_pct"))
+            quote["source"] = "daily_close"
+        elif quote.get("price"):
+            quote["source"] = "live"
+        if not quote.get("price"):
             continue
         rows.append({"symbol": sym, **quote})
         trade_time = quote.get("trade_time")
@@ -501,6 +520,7 @@ async def macro_live():
         "quotes": rows,
         "updated_at": newest or _dt.utcnow().isoformat(),
         "fetched_at": _dt.utcnow().isoformat(),
+        "session": session.get("session"),
         "count": len(rows),
     }
 

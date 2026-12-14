@@ -1657,7 +1657,7 @@ async def refresh_index_bars(symbols=None):
     Merges fresh SIP bars into the stored history and writes the official
     daily close into market_regime. Does not replace the long history.
     """
-    symbols = symbols or ["SPY", "QQQ", "RSP", "IWM", "DIA"]
+    symbols = symbols or ["SPY", "QQQ", "RSP", "IWM", "DIA", "GLD", "SLV", "USO", "TLT", "HYG", "VXX"]
     db = get_db()
     async with httpx.AsyncClient(timeout=20) as client:
         for symbol in symbols:
