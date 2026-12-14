@@ -506,7 +506,7 @@ async def get_analytics():
     }
 
 
-@router.post("/sync-closed")
+@router.api_route("/sync-closed", methods=["GET", "POST"])
 async def sync_closed_sells(symbol: str = "CPB"):
     """Recupera una vendita eseguita su Alpaca che non è finita in History."""
     from app.services.alpaca_trader import get_orders
