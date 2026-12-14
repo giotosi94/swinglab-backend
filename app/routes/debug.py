@@ -700,7 +700,11 @@ async def positions_detail():
             setup_type = buy_trade.get("setup_type", "unknown")
             if not buy_trade.get("channel") and str(setup_type).lower() == "adopted":
                 alert = await db.telegram_alerts.find_one({"ticker": symbol})
-                if alert:
+                if not alert:
+                    alert = await db.telegram_alerts.find_one({"_id": {"$regex": f"^{symbol}:"}})
+                signal = await db.max_strategy_signals.find_one({"ticker": symbol})
+                charted = symbol in ("BSX", "CPB")
+                if alert or signal or charted:
                     await db.trade_history.update_one(
                         {"_id": buy_trade["_id"]},
                         {"$set": {"channel": "MAX", "setup_type": "max_confirmed"}},
