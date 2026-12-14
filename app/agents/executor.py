@@ -329,6 +329,38 @@ class Executor(BaseAgent):
 
         return result
 
+
+    async def _record_sell(self, trade: dict, res: dict):
+        """Scrive la vendita in trade_history così compare in History."""
+        symbol = res.get("symbol") or trade.get("ticker")
+        if not symbol:
+            return
+        db = get_db()
+        buy = await db.trade_history.find_one(
+            {"ticker": symbol, "side": "buy", "sell_linked": {"$ne": True}},
+            sort=[("date", -1)],
+        )
+        entry = float((buy or {}).get("entry_price") or trade.get("entry_price") or 0)
+        shares = float(res.get("filled_qty") or trade.get("qty") or (buy or {}).get("shares") or 0)
+        exit_price = float(res.get("filled_avg_price") or trade.get("current_price") or 0)
+        pnl_pct = ((exit_price - entry) / entry * 100) if entry and exit_price else 0
+        await db.trade_history.insert_one({
+            "ticker": symbol,
+            "side": "sell",
+            "entry_price": entry,
+            "exit_price": exit_price,
+            "shares": shares,
+            "pnl_pct": round(pnl_pct, 2),
+            "pnl_dollar": round((exit_price - entry) * shares, 2) if entry and exit_price and shares else 0,
+            "setup_type": (buy or {}).get("setup_type") or trade.get("setup_type") or "unknown",
+            "channel": (buy or {}).get("channel") or trade.get("channel") or "",
+            "reason": trade.get("reason") or trade.get("sell_reason") or "executor_sell",
+            "date": datetime.utcnow(),
+            "source": "executor_sell",
+        })
+        if buy:
+            await db.trade_history.update_one({"_id": buy["_id"]}, {"$set": {"sell_linked": True}})
+
     async def _execute_sell(self, trade: dict) -> dict:
         """Chiude posizione (totale o parziale). SPY è la gamba del crash deploy."""
         symbol = trade.get("ticker") or trade.get("symbol")
@@ -460,6 +492,7 @@ class Executor(BaseAgent):
                     continue
                 if res.get("success"):
                     executed_sells.append(res)
+                    await self._record_sell(sell, res)
                     if params.get("notify_on_fill"):
                         await send_telegram(f"🔴 SELL {res.get('symbol')} executed")
                 else:

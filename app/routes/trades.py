@@ -504,3 +504,47 @@ async def get_analytics():
         "monthly_table": monthly_table,
         "setup_breakdown": setup_breakdown,
     }
+
+
+@router.post("/sync-closed")
+async def sync_closed_sells(symbol: str = "CPB"):
+    """Recupera una vendita eseguita su Alpaca che non è finita in History."""
+    from app.services.alpaca_trader import get_orders
+    db = get_db()
+    orders = await get_orders(status="closed", limit=100) or []
+    filled = [
+        o for o in orders
+        if o.get("symbol") == symbol and o.get("side") == "sell" and o.get("status") == "filled"
+    ]
+    if not filled:
+        return {"ok": False, "reason": "no_filled_sell", "symbol": symbol}
+    order = filled[0]
+    existing = await db.trade_history.find_one({"ticker": symbol, "side": "sell", "order_id": order.get("id")})
+    if existing:
+        return {"ok": True, "already": True, "symbol": symbol}
+    buy = await db.trade_history.find_one(
+        {"ticker": symbol, "side": "buy"},
+        sort=[("date", -1)],
+    )
+    entry = float((buy or {}).get("entry_price") or 0)
+    exit_price = float(order.get("filled_avg_price") or 0)
+    shares = float(order.get("filled_qty") or 0)
+    pnl_pct = ((exit_price - entry) / entry * 100) if entry and exit_price else 0
+    await db.trade_history.insert_one({
+        "ticker": symbol,
+        "side": "sell",
+        "entry_price": entry,
+        "exit_price": exit_price,
+        "shares": shares,
+        "pnl_pct": round(pnl_pct, 2),
+        "pnl_dollar": round((exit_price - entry) * shares, 2) if entry and exit_price and shares else 0,
+        "setup_type": (buy or {}).get("setup_type") or "unknown",
+        "channel": (buy or {}).get("channel") or "",
+        "reason": "recovered_fill",
+        "order_id": order.get("id"),
+        "date": datetime.utcnow(),
+        "source": "sync_closed",
+    })
+    if buy:
+        await db.trade_history.update_one({"_id": buy["_id"]}, {"$set": {"sell_linked": True}})
+    return {"ok": True, "symbol": symbol, "exit": exit_price, "shares": shares, "pnl_pct": round(pnl_pct, 2)}
