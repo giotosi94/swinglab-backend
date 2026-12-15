@@ -1098,6 +1098,10 @@ class AlphaStrategist(BaseAgent):
             target_t2 = struct["t2"]
             target_t3 = struct["t3"]
             target_source = struct["source"]
+            from app.services.dual_leg import evaluate_runner
+            runner = evaluate_runner(price, stop_loss, [
+                ("t1", target_price), ("t2", target_t2), ("t3", target_t3),
+            ])
             risk = price - stop_loss
             asset = assets_map.get(ticker, {})
             conditional = is_armed and price < trigger
@@ -1121,6 +1125,7 @@ class AlphaStrategist(BaseAgent):
                 "target_t2": round(target_t2, 2),
                 "target_t3": round(target_t3, 2),
                 "target_source": target_source,
+                "runner": runner,
                 "risk_reward": round((target_price - price) / risk, 2) if risk > 0 else 0,
                 "max_trigger_price": trigger,
                 "max_maximum_entry_price": maximum_entry,

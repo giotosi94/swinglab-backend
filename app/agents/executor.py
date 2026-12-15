@@ -517,6 +517,7 @@ class Executor(BaseAgent):
                         "target_t3": buy.get("target_t3"),
                         "target_source": buy.get("target_source"),
                         "stop_loss": buy.get("stop_loss"),
+                        "runner": buy.get("runner"),
                     }
                     fields = {k: v for k, v in fields.items() if v not in (None, "", 0)}
                     fields["channel"] = channel
