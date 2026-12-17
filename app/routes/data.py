@@ -861,8 +861,11 @@ async def start_bars_history_backfill(target_bars: int = 750, max_concurrent: in
     target_bars = max(300, min(target_bars, 1000))
     db = get_db()
     job_id = f"stock_bars_{target_bars}"
+    from datetime import datetime, timedelta
     existing = await db.backfill_jobs.find_one({"_id": job_id})
-    if existing and existing.get("status") == "running":
+    updated = (existing or {}).get("updated_at")
+    stale = not updated or (isinstance(updated, datetime) and updated < datetime.utcnow() - timedelta(minutes=20))
+    if existing and existing.get("status") == "running" and not stale:
         existing["_id"] = str(existing["_id"])
         return existing
     asyncio.create_task(backfill_long_history(target_bars, max_concurrent))
