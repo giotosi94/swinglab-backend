@@ -47,7 +47,7 @@ async def refresh_sectors():
     return {"message": "Sectors updated", "count": len(results)}
 
 
-@router.post("/refresh/stocks")
+@router.api_route("/refresh/stocks", methods=["GET", "POST"])
 async def refresh_stocks():
     if _STOCKS_PIPELINE_LOCK.locked():
         print("[LOCK] refresh/stocks skipped: pipeline already running")
@@ -60,7 +60,7 @@ async def refresh_stocks():
 # 🆕 v3.5 — ASYNC REFRESH (per cron-job.org free tier)
 # ============================================
 
-@router.post("/refresh/stocks-async")
+@router.api_route("/refresh/stocks-async", methods=["GET", "POST"])
 async def refresh_stocks_async():
     """
     🆕 v3.5 — Fire-and-forget refresh stocks.
