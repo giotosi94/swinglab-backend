@@ -854,7 +854,7 @@ async def backfill_adaptive_targets():
         "skipped": skipped,
     }
 
-@router.post("/backfill-bars-history")
+@router.api_route("/backfill-bars-history", methods=["GET", "POST"])
 async def start_bars_history_backfill(target_bars: int = 750, max_concurrent: int = 4):
     import asyncio
     from app.services.data_fetcher import backfill_long_history
