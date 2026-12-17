@@ -37,6 +37,7 @@ class SettingsModel(BaseModel):
     
     # ===== 🆕 v4.0 — APM (Adaptive Position Manager) =====
     apm_enabled: bool = True
+    high_low_enabled: bool = False
     
     # EXIT thresholds
     apm_exit_confluence_threshold: int = 25

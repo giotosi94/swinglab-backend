@@ -1,0 +1,59 @@
+"""High-Low: nuovi massimi meno nuovi minimi sull'universo. Solo calcolo."""
+from datetime import datetime
+from app.db.mongodb import get_db
+from app.services.data_fetcher import SECTOR_STOCKS
+
+LOOKBACK = 252
+BOTTOM_BAND = -40  # sotto questo, più minimi che massimi in modo marcato
+
+
+async def compute_high_low() -> dict:
+    db = get_db()
+    tickers = sorted({t for ticks in SECTOR_STOCKS.values() for t in ticks})
+    docs = await db.stock_bars.find(
+        {"ticker": {"$in": tickers}}, {"ticker": 1, "bars": 1}
+    ).to_list(len(tickers) + 10)
+
+    highs = lows = counted = 0
+    for doc in docs:
+        bars = doc.get("bars") or []
+        if len(bars) < LOOKBACK + 1:
+            continue
+        window = bars[-(LOOKBACK + 1):-1]
+        today = bars[-1]
+        prior_high = max(float(b.get("high") or b.get("close") or 0) for b in window)
+        prior_low = min(float(b.get("low") or b.get("close") or 0) for b in window)
+        today_high = float(today.get("high") or today.get("close") or 0)
+        today_low = float(today.get("low") or today.get("close") or 0)
+        if today_high <= 0 or prior_high <= 0:
+            continue
+        counted += 1
+        if today_high > prior_high:
+            highs += 1
+        if today_low < prior_low:
+            lows += 1
+
+    hl = highs - lows
+    result = {
+        "_id": "latest",
+        "date": datetime.utcnow().strftime("%Y-%m-%d"),
+        "new_highs": highs,
+        "new_lows": lows,
+        "hl": hl,
+        "counted": counted,
+        "universe": len(tickers),
+        "in_bottom_band": hl <= BOTTOM_BAND,
+        "bottom_band": BOTTOM_BAND,
+        "computed_at": datetime.utcnow().isoformat(),
+    }
+    await db.high_low.replace_one({"_id": "latest"}, result, upsert=True)
+    return result
+
+
+async def get_high_low() -> dict:
+    db = get_db()
+    doc = await db.high_low.find_one({"_id": "latest"}) or {}
+    doc.pop("_id", None)
+    settings = await db.app_settings.find_one({"_id": "risk_params"}) or {}
+    doc["enabled"] = bool(settings.get("high_low_enabled", False))
+    return doc

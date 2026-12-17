@@ -1396,3 +1396,17 @@ async def refresh_indices():
         if row.get("updated_at"):
             row["updated_at"] = row["updated_at"].isoformat()
     return {"ok": True, "rows": rows}
+
+
+@router.api_route("/high-low/run", methods=["GET", "POST"])
+async def high_low_run():
+    import asyncio
+    from app.services.high_low import compute_high_low
+    asyncio.create_task(compute_high_low())
+    return {"status": "started", "message": "Calcolo High-Low in background. Leggi /api/data/high-low tra 30s"}
+
+
+@router.get("/high-low")
+async def high_low_read():
+    from app.services.high_low import get_high_low
+    return await get_high_low()
