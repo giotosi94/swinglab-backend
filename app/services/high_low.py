@@ -21,10 +21,10 @@ async def compute_high_low() -> dict:
             continue
         window = bars[-(LOOKBACK + 1):-1]
         today = bars[-1]
-        prior_high = max(float(b.get("high") or b.get("close") or 0) for b in window)
-        prior_low = min(float(b.get("low") or b.get("close") or 0) for b in window)
-        today_high = float(today.get("high") or today.get("close") or 0)
-        today_low = float(today.get("low") or today.get("close") or 0)
+        prior_high = max(float(b.get("h") or b.get("high") or b.get("c") or b.get("close") or 0) for b in window)
+        prior_low = min(float(b.get("l") or b.get("low") or b.get("c") or b.get("close") or 0) for b in window)
+        today_high = float(today.get("h") or today.get("high") or today.get("c") or today.get("close") or 0)
+        today_low = float(today.get("l") or today.get("low") or today.get("c") or today.get("close") or 0)
         if today_high <= 0 or prior_high <= 0:
             continue
         counted += 1
@@ -78,10 +78,10 @@ async def compute_high_low_series(days: int = 180) -> dict:
             if not date:
                 continue
             window = bars[i - LOOKBACK:i]
-            prior_high = max(float(b.get("high") or b.get("close") or 0) for b in window)
-            prior_low = min(float(b.get("low") or b.get("close") or 0) for b in window)
-            today_high = float(bar.get("high") or bar.get("close") or 0)
-            today_low = float(bar.get("low") or bar.get("close") or 0)
+            prior_high = max(float(b.get("h") or b.get("high") or b.get("c") or b.get("close") or 0) for b in window)
+            prior_low = min(float(b.get("l") or b.get("low") or b.get("c") or b.get("close") or 0) for b in window)
+            today_high = float(bar.get("h") or bar.get("high") or bar.get("c") or bar.get("close") or 0)
+            today_low = float(bar.get("l") or bar.get("low") or bar.get("c") or bar.get("close") or 0)
             if today_high <= 0 or prior_high <= 0:
                 continue
             bucket = by_date.setdefault(date, {"highs": 0, "lows": 0, "counted": 0})
