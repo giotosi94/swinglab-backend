@@ -68,7 +68,7 @@ async def get_assets_overview(
     sector: Optional[str] = None,
     min_score: float = 0,
     sort_by: str = Query("setup_score"),
-    limit: int = 305,
+    limit: int = 500,
 ):
     """
     Overview compatta per la pagina Stock.
