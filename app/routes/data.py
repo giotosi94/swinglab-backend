@@ -1410,3 +1410,17 @@ async def high_low_run():
 async def high_low_read():
     from app.services.high_low import get_high_low
     return await get_high_low()
+
+
+@router.api_route("/high-low/series/run", methods=["GET", "POST"])
+async def high_low_series_run(days: int = 180):
+    import asyncio
+    from app.services.high_low import compute_high_low_series
+    asyncio.create_task(compute_high_low_series(days))
+    return {"status": "started", "days": days}
+
+
+@router.get("/high-low/series")
+async def high_low_series_read():
+    from app.services.high_low import get_high_low_series
+    return await get_high_low_series()
