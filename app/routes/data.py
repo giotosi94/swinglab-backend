@@ -181,7 +181,7 @@ async def list_all_tickers():
     db = get_db()
 
     # Prendi tutti gli asset dal DB
-    assets = await db.assets.find({}, {"ticker": 1, "sector_code": 1}).to_list(300)
+    assets = await db.assets.find({}, {"ticker": 1, "sector_code": 1}).to_list(600)
 
     tickers = []
     for a in assets:
@@ -528,7 +528,7 @@ async def macro_live():
 @router.get("/live")
 async def live_prices():
     db = get_db()
-    assets = await db.assets.find({}, {"ticker": 1}).to_list(300)
+    assets = await db.assets.find({}, {"ticker": 1}).to_list(600)
     symbols = [a["ticker"] for a in assets if a.get("ticker")]
     all_prices = {}
     for i in range(0, len(symbols), 50):

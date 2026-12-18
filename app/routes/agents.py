@@ -163,6 +163,25 @@ async def agent_set_param(agent_name: str, key: str = Query(...), value: str = Q
         return {"status": "error", "error": str(e)}
 
 
+
+
+@router.get("/{agent_name}/param-history")
+async def agent_param_history(agent_name: str, limit: int = 20):
+    agent = _get_agent(agent_name)
+    if agent is None or not hasattr(agent, "get_param_history"):
+        return {"agent": agent_name, "history": []}
+    history = await agent.get_param_history(limit=limit)
+    return {"agent": agent_name, "history": history}
+
+
+@router.get("/{agent_name}/guardrail")
+async def agent_guardrail(agent_name: str):
+    agent = _get_agent(agent_name)
+    if agent is None or not hasattr(agent, "get_learn_baseline"):
+        return {"agent": agent_name, "baseline": None}
+    baseline = await agent.get_learn_baseline()
+    return {"agent": agent_name, "baseline": baseline or None}
+
 @router.get("/{agent_name}/decisions")
 async def agent_decisions(agent_name: str, limit: int = 20):
     agent = _get_agent(agent_name)

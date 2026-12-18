@@ -25,6 +25,8 @@ async def metals_status():
         {"ticker": {"$in": list(METALS_TICKERS)}},
         {"ticker": 1, "name": 1, "price": 1, "setup_score": 1, "sector_code": 1, "data_status": 1},
     ).to_list(10)
+    for asset in assets:
+        asset.pop("_id", None)
 
     account = await get_account() or {}
     equity = float(account.get("equity", 0) or 0)

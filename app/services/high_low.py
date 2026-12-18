@@ -54,6 +54,21 @@ async def get_high_low() -> dict:
     db = get_db()
     doc = await db.high_low.find_one({"_id": "latest"}) or {}
     doc.pop("_id", None)
+    if not doc.get("hl") and doc.get("hl") != 0:
+        series = await db.high_low.find_one({"_id": "series"}) or {}
+        points = series.get("series") or []
+        if points:
+            last = points[-1]
+            doc.update({
+                "date": last.get("date"),
+                "new_highs": last.get("new_highs"),
+                "new_lows": last.get("new_lows"),
+                "hl": last.get("hl"),
+                "counted": last.get("counted"),
+                "in_bottom_band": last.get("in_bottom_band"),
+                "bottom_band": series.get("bottom_band", BOTTOM_BAND),
+                "source": "series",
+            })
     settings = await db.app_settings.find_one({"_id": "risk_params"}) or {}
     doc["enabled"] = bool(settings.get("high_low_enabled", False))
     return doc
