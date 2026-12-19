@@ -138,6 +138,11 @@ async def evaluate_executed(db, lookback_days: int = 0) -> dict:
         )
         identity = buy or sell
         label = position_strategy(sell.get("ticker"), identity) or position_strategy(sell.get("ticker"), sell) or "N/D"
+        if label != "N/D" and not sell.get("channel"):
+            await db.trade_history.update_one(
+                {"_id": sell["_id"]},
+                {"$set": {"channel": label, "strategy": label}},
+            )
         entry = float(sell.get("entry_price") or (buy or {}).get("entry_price") or 0)
         exit_p = float(sell.get("exit_price") or 0)
         shares = float(sell.get("shares") or (buy or {}).get("shares") or 0)

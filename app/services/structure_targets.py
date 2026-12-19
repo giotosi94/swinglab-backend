@@ -27,8 +27,11 @@ def position_strategy(symbol: str, buy: dict = None) -> str:
     if "alpha" in agent:
         return "ALPHA"
     if setup == "adopted":
-        return ""
+        return "ALPHA"
     if setup and setup not in ("unknown", "neutral", ""):
+        return "ALPHA"
+    # Pre-channel trades (luglio-settembre): un solo libro, Alpha.
+    if not channel:
         return "ALPHA"
     return ""
 
