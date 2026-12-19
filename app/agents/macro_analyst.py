@@ -1693,6 +1693,25 @@ class MacroAnalyst(BaseAgent):
 
         market_context["llm_reasoning"] = llm_reasoning
 
+        # High-Low: solo stato. Non cambia regime e non compra.
+        try:
+            settings = await db.app_settings.find_one({"_id": "risk_params"}) or {}
+            enabled = bool(settings.get("high_low_enabled", False))
+            series = await db.high_low.find_one({"_id": "series"}) or {}
+            points = series.get("series") or []
+            last = points[-1] if points else {}
+            market_context["high_low"] = {
+                "enabled": enabled,
+                "date": last.get("date"),
+                "hl": last.get("hl"),
+                "new_highs": last.get("new_highs"),
+                "new_lows": last.get("new_lows"),
+                "in_bottom_band": bool(last.get("in_bottom_band")),
+                "bottom_band": series.get("bottom_band", -40),
+            }
+        except Exception as e:
+            print(f"  High-Low read error: {e}")
+
         await self.log_decision(
             decision_type="regime_assessment",
             data=market_context,
