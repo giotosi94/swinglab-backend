@@ -183,6 +183,73 @@ async def system_health():
         checks["market_regime"] = {"status": "error", "error": str(e)}
 
     # ============================================
+    # JOBS — un solo orologio
+    # ============================================
+    jobs = {}
+    try:
+        trader = await db.auto_trader.find_one({"_id": "alpaca_state"}) or {}
+        last = trader.get("last_run")
+        hours = None
+        if last:
+            hours = round((datetime.utcnow() - last).total_seconds() / 3600, 1)
+        jobs["pipeline"] = {
+            "last_run": last.isoformat() if hasattr(last, "isoformat") else last,
+            "hours_ago": hours,
+            "status": "ok" if hours is not None and hours < 6 else ("warning" if hours is not None else "critical"),
+        }
+    except Exception as e:
+        jobs["pipeline"] = {"status": "error", "error": str(e)}
+    try:
+        from app.services.session_utils import market_session
+        session = market_session()
+        jobs["scheduler"] = {
+            "internal": True,
+            "tick_minutes": 15,
+            "session": session.get("session"),
+            "market_open": bool(session.get("is_open")),
+            "status": "ok",
+        }
+    except Exception as e:
+        jobs["scheduler"] = {"status": "error", "error": str(e)}
+    try:
+        bf = await db.backfill_jobs.find_one({"_id": "stock_bars_750"}) or {}
+        jobs["backfill"] = {
+            "status": bf.get("status") or "idle",
+            "processed": bf.get("processed"),
+            "total": bf.get("total"),
+        }
+    except Exception as e:
+        jobs["backfill"] = {"status": "error", "error": str(e)}
+
+    checks["jobs"] = {
+        "status": "ok" if jobs.get("pipeline", {}).get("status") != "critical" else "warning",
+        "message": f"Pipeline {jobs.get('pipeline', {}).get('hours_ago', 'n/d')}h fa · sessione {jobs.get('scheduler', {}).get('session', 'n/d')}",
+        "jobs": jobs,
+    }
+
+    # Medico: se critico, un telegram. Non più di uno ogni 6 ore.
+    try:
+        from app.services.telegram_bot import send_telegram
+        bad = [name for name, c in checks.items() if c.get("status") in ("critical", "error")]
+        if bad:
+            state = await db.system_health_state.find_one({"_id": "alerts"}) or {}
+            last_alert = state.get("last_alert_at")
+            due = not last_alert or (datetime.utcnow() - last_alert).total_seconds() > 6 * 3600
+            if due:
+                lines = [f"SwingLab salute: {len(bad)} problemi"]
+                for name in bad[:6]:
+                    lines.append(f"- {name}: {checks[name].get('message') or checks[name].get('error')}")
+                await send_telegram("\n".join(lines))
+                await db.system_health_state.update_one(
+                    {"_id": "alerts"},
+                    {"$set": {"last_alert_at": datetime.utcnow(), "last_bad": bad}},
+                    upsert=True,
+                )
+                checks["jobs"]["alert_sent"] = True
+    except Exception as e:
+        checks["jobs"]["alert_error"] = str(e)
+
+    # ============================================
     # OVERALL STATUS
     # ============================================
     critical = sum(1 for c in checks.values() if c.get("status") in ("critical", "error"))
@@ -204,6 +271,7 @@ async def system_health():
             "critical": critical,
         },
         "checks": checks,
+        "jobs": jobs,
         "checked_at": datetime.utcnow().isoformat(),
         "llm_used": False,
     }
