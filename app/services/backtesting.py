@@ -181,11 +181,15 @@ def _calc_ema(prices, period):
 
 
 def _max_structure_targets(bars, entry):
-    """Point-in-time targets: POC, gap close, prior low, then the highs."""
-    from app.services.structure_targets import structural_ladder
+    """Target sul weekly: POC, gap e swing della candela settimanale, dal più vicino.
+    Un livello sotto il 4% non è un target weekly, è rumore daily. Si salta."""
+    from app.services.structure_targets import structural_ladder, _bars, _weekly
     if not bars or entry <= 0:
         return None
-    ladder = structural_ladder(bars[-1000:], entry, entry)
+    weekly = _weekly(_bars(bars))
+    if len(weekly) < 30:
+        return None
+    ladder = structural_ladder(weekly, entry, entry)
     if ladder.get("source") != "structure":
         return None
 
@@ -193,17 +197,21 @@ def _max_structure_targets(bars, entry):
         price = (slot or {}).get("price") or 0
         if price <= entry:
             return None
-        return round((price / entry - 1) * 100, 2)
+        distance = round((price / entry - 1) * 100, 2)
+        if distance < 4.0:
+            return None
+        return distance
 
-    first = pct(ladder.get("t1"))
-    if not first:
+    slots = [pct(ladder.get(key)) for key in ("t1", "t2", "t3", "moon")]
+    far = [value for value in slots if value]
+    if not far:
         return None
     return {
-        "t1_pct": first,
-        "t2_pct": pct(ladder.get("t2")),
-        "t3_pct": pct(ladder.get("t3")),
-        "moon_pct": pct(ladder.get("moon")),
-        "source": "structure",
+        "t1_pct": far[0],
+        "t2_pct": far[1] if len(far) > 1 else None,
+        "t3_pct": far[2] if len(far) > 2 else None,
+        "moon_pct": far[3] if len(far) > 3 else None,
+        "source": "weekly",
     }
 
 
@@ -982,7 +990,7 @@ async def run_backtest(
     wanted = sorted(tradable_tickers | reference_tickers)
     # Finestra del test più lo storico indicatori. A fette, e solo i campi usati:
     # un colpo solo con 495 titoli supera i 512 MB di Render.
-    need = days + 160
+    need = days + 260
     ticker_bars = {}
     all_dates = set()
     for start in range(0, len(wanted), 40):
