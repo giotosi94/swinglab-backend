@@ -1699,17 +1699,7 @@ async def run_backtest(
             max_free = max(0, min(slots, reserved_max - open_max))
             # Rank: rebound STRONG/GOOD first, then score
             quality_rank = {"STRONG": 0, "GOOD": 1, "WEAK": 2, "NONE": 3}
-            def _leads_sector(ticker):
-                sector = ticker_to_sector.get(ticker)
-                stock = ticker_bars.get(ticker) or []
-                etf = ticker_bars.get(sector) or []
-                si = date_idx_map.get(ticker, {}).get(date)
-                ei = date_idx_map.get(sector, {}).get(date) if sector else None
-                if si is None or ei is None or si < 60 or ei < 60:
-                    return 0.0
-                return stock[si]["c"] / stock[si - 60]["c"] - etf[ei]["c"] / etf[ei - 60]["c"]
-            # Prima chi guida il proprio settore, poi il punteggio. I ritardatari restano in fondo.
-            max_candidates.sort(key=lambda c: (-_leads_sector(c[0]), -c[1]))
+            max_candidates.sort(key=lambda c: -c[1])
             selected = []
             for max_candidate in max_candidates:
                 if len(selected) >= max_free:
