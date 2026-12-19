@@ -422,3 +422,88 @@ async def apm_force_run():
     except Exception as e:
         return {"status": "error", "error": str(e)}
 
+
+
+@router.get("/dps/status")
+async def dps_status():
+    """Live DPS and Kelly status for the trades page."""
+    from app.db.mongodb import get_db
+    from app.agents.risk_manager import RiskManager
+    db = get_db()
+    rm = RiskManager()
+    params = await rm.get_params()
+    min_trades = int(params.get("kelly_min_trades", 20) or 20)
+    factor = float(params.get("kelly_fractional_factor", 0.25) or 0.25)
+    sells = await db.trade_history.find(
+        {"side": "sell", "pnl_pct": {"$exists": True}}
+    ).sort("date", -1).limit(100).to_list(100)
+    n = len(sells)
+    wins = [float(t.get("pnl_pct") or 0) for t in sells if float(t.get("pnl_pct") or 0) > 0]
+    losses = [abs(float(t.get("pnl_pct") or 0)) for t in sells if float(t.get("pnl_pct") or 0) < 0]
+    win_rate = round(len(wins) / n * 100, 1) if n else 0
+    avg_win = round(sum(wins) / len(wins), 2) if wins else 0
+    avg_loss = round(sum(losses) / len(losses), 2) if losses else 0
+    active = n >= min_trades and avg_win > 0
+    kelly_pct = 0.0
+    fractional = 0.0
+    multiplier = 1.0
+    if active:
+        wr = len(wins) / n
+        kelly_pct = (wr * avg_win - (1 - wr) * avg_loss) / avg_win
+        fractional = max(0, kelly_pct * factor)
+        if fractional <= 0:
+            multiplier = 0.5
+        elif fractional < 0.05:
+            multiplier = 0.5 + (fractional / 0.05) * 0.5
+        elif fractional < 0.15:
+            multiplier = 1.0 + ((fractional - 0.05) / 0.10) * 0.5
+        else:
+            multiplier = 1.5
+    approved = await db.agent_decisions_risk_manager.find(
+        {"type": "approved"}
+    ).sort("created_at", -1).limit(30).to_list(30)
+    history = []
+    dist = {}
+    for row in approved:
+        d = (row.get("details") or {})
+        mult = d.get("dps_multiplier") or d.get("multiplier") or 1
+        history.append({
+            "ticker": row.get("ticker") or d.get("ticker"),
+            "notional": d.get("notional_usd") or d.get("notional"),
+            "confluence": d.get("confluence") or d.get("score"),
+            "rr": d.get("risk_reward") or d.get("rr"),
+            "dps": mult,
+            "kelly": d.get("kelly_multiplier") or multiplier,
+            "date": (row.get("created_at").isoformat() if hasattr(row.get("created_at"), "isoformat") else row.get("created_at")),
+        })
+        key = f"{round(float(mult), 1)}"
+        dist[key] = dist.get(key, 0) + 1
+    return {
+        "params": {
+            "kelly_min_trades": min_trades,
+            "kelly_fractional_factor": factor,
+            "dps_enabled": bool(params.get("dps_enabled", True)),
+            "kelly_enabled": bool(params.get("kelly_enabled", True)),
+        },
+        "kelly_status": {
+            "active": active and bool(params.get("kelly_enabled", True)),
+            "trades_needed": max(0, min_trades - n),
+            "n_trades": n,
+            "win_rate": win_rate,
+            "avg_win": avg_win,
+            "avg_loss": avg_loss,
+            "kelly_pct": round(kelly_pct * 100, 1),
+            "fractional_kelly": round(fractional * 100, 1),
+            "current_multiplier": round(multiplier, 2),
+        },
+        "current_risk_report": {
+            "position_size_pct": params.get("position_size_pct", 12),
+            "kelly_multiplier": round(multiplier, 2),
+            "final_multiplier": round(multiplier, 2),
+            "risk_per_trade_usd": params.get("risk_per_trade_usd", 0),
+        },
+        "sizing_history": history,
+        "multipliers_distribution": dist,
+        "stats": {"avg_dps_multiplier": 1, "avg_kelly_multiplier": round(multiplier, 2)},
+    }
+
