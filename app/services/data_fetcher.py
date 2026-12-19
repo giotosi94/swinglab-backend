@@ -262,8 +262,16 @@ async def fetch_long_history_symbol(client, symbol, target_bars=750):
 
 async def get_bars_coverage(target_bars=750):
     db = get_db()
-    docs = await db.stock_bars.find({}, {"ticker": 1, "bars": 1}).to_list(400)
-    counts = sorted(len(doc.get("bars", [])) for doc in docs if doc.get("ticker"))
+    docs = await db.stock_bars.find({}, {"ticker": 1, "bar_count": 1, "bars": 1}).to_list(600)
+    counts = []
+    for doc in docs:
+        if not doc.get("ticker"):
+            continue
+        count = doc.get("bar_count")
+        if count is None:
+            count = len(doc.get("bars") or [])
+        counts.append(count)
+    counts.sort()
     complete = sum(1 for count in counts if count >= target_bars)
     return {
         "target_bars": target_bars,
@@ -288,14 +296,15 @@ async def backfill_long_history(target_bars=750, max_concurrent=4):
             async with semaphore:
                 current = await db.stock_bars.find_one({"ticker": symbol}, {"bars": 1})
                 current_bars = current.get("bars", []) if current else []
-                if len(current_bars) >= target_bars:
-                    return "skipped", symbol, len(current_bars), None
+                have = len(current_bars)
+                if have >= target_bars:
+                    return "skipped", symbol, have, None
                 try:
-                    fetched = await fetch_long_history_symbol(client, symbol, target_bars)
+                    fetched = await fetch_long_history_symbol(client, symbol, target_bars - have + 5)
                     merged = {bar["date"]: bar for bar in current_bars if bar.get("date")}
                     merged.update({bar["date"]: bar for bar in fetched if bar.get("date")})
                     bars = sorted(merged.values(), key=lambda item: item["date"])[-MAX_STORED_BARS:]
-                    await db.stock_bars.update_one({"ticker": symbol}, {"$set": {"ticker": symbol, "bars": bars, "last_bar_date": bars[-1]["date"] if bars else "", "history_target": target_bars, "history_backfilled_at": datetime.utcnow(), "updated_at": datetime.utcnow()}}, upsert=True)
+                    await db.stock_bars.update_one({"ticker": symbol}, {"$set": {"ticker": symbol, "bars": bars, "last_bar_date": bars[-1]["date"] if bars else "", "bar_count": len(bars), "history_target": target_bars, "history_backfilled_at": datetime.utcnow(), "updated_at": datetime.utcnow()}}, upsert=True)
                     return "completed", symbol, len(bars), None
                 except Exception as error:
                     return "failed", symbol, len(current_bars), str(error)
