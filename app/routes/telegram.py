@@ -151,7 +151,7 @@ async def telegram_test_chart():
     from app.services.telegram_bot import send_telegram_photo
     from app.db.mongodb import get_db
     db = get_db()
-    doc = await db.stock_bars.find_one({"ticker": "BSX"}, {"bars": 1})
+    doc = await db.stock_bars.find_one({"ticker": "BSX"}, {"bars": {"$slice": -520}})
     bars = (doc or {}).get("bars") or []
     if not bars:
         # try assets as fallback
@@ -170,7 +170,7 @@ async def telegram_test_chart():
         slot = ladder.get(key) or {}
         if slot.get("price"):
             levels[key] = slot
-    img, poc = render_chart("BSX", bars, levels)
+    img, poc = render_chart("BSX", bars[-90:], levels)
     if poc:
         levels["poc"] = poc
     if not img:
