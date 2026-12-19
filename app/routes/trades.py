@@ -506,6 +506,26 @@ async def get_analytics():
     }
 
 
+
+
+@router.api_route("/stamp-channels", methods=["GET", "POST"])
+async def stamp_channels():
+    """Etichetta le vendite vecchie senza canale. Non tocca ordini."""
+    from app.services.structure_targets import position_strategy
+    db = get_db()
+    sells = await db.trade_history.find({"side": "sell", "channel": {"$in": ["", None]}}).to_list(5000)
+    stamped = 0
+    for sell in sells:
+        label = position_strategy(sell.get("ticker"), sell)
+        if not label:
+            continue
+        await db.trade_history.update_one(
+            {"_id": sell["_id"]},
+            {"$set": {"channel": label, "strategy": label}},
+        )
+        stamped += 1
+    return {"stamped": stamped, "checked": len(sells)}
+
 @router.api_route("/sync-closed", methods=["GET", "POST"])
 async def sync_closed_sells(symbol: str = "CPB"):
     """Recupera una vendita eseguita su Alpaca che non è finita in History."""
