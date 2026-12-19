@@ -979,7 +979,13 @@ async def run_backtest(
     reference_tickers = {"SPY"} | set(SECTOR_BOTTOM_CFG.keys())
     tradable_tickers = {tk for tk in universe_sector if tk not in reference_tickers}
     wanted = sorted(tradable_tickers | reference_tickers)
-    all_bars = await db.stock_bars.find({"ticker": {"$in": wanted}}, {"ticker": 1, "bars": 1}).to_list(len(wanted) + 10)
+    # Solo la finestra del test più lo storico per gli indicatori.
+    # 1000 barre per 495 titoli superano i 512 MB di Render.
+    need = days + 220
+    all_bars = await db.stock_bars.find(
+        {"ticker": {"$in": wanted}},
+        {"ticker": 1, "bars": {"$slice": -need}},
+    ).to_list(len(wanted) + 10)
     if not all_bars:
         return {"error": "No stock_bars data available"}
 
