@@ -23,7 +23,7 @@ async def system_health():
     # CHECK 1 — Freschezza dati stock (il bug SPY!)
     # ============================================
     try:
-        assets = await db.assets.find({}, {"ticker": 1, "updated_at": 1}).to_list(300)
+        assets = await db.assets.find({}, {"ticker": 1, "updated_at": 1}).to_list(600)
         n_assets = len(assets)
         stale = 0
         now = datetime.utcnow()
@@ -189,6 +189,8 @@ async def system_health():
     try:
         trader = await db.auto_trader.find_one({"_id": "alpaca_state"}) or {}
         last = trader.get("last_run")
+        if isinstance(last, str):
+            last = datetime.fromisoformat(last.replace("Z", ""))
         hours = None
         if last:
             hours = round((datetime.utcnow() - last).total_seconds() / 3600, 1)
@@ -200,8 +202,8 @@ async def system_health():
     except Exception as e:
         jobs["pipeline"] = {"status": "error", "error": str(e)}
     try:
-        from app.services.session_utils import market_session
-        session = market_session()
+        from app.services.session_utils import get_market_session
+        session = get_market_session()
         jobs["scheduler"] = {
             "internal": True,
             "tick_minutes": 15,
