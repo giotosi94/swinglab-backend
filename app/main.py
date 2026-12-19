@@ -55,6 +55,18 @@ async def _positions_tick_loop():
             except Exception as snap_err:
                 print(f"[SCHEDULER] equity snapshot error: {snap_err}")
 
+            # Sectors once an hour, market open or not. Replaces the external cron.
+            try:
+                last = getattr(app, "_sectors_refresh_at", None)
+                due = not last or (datetime.utcnow() - last).total_seconds() > 3600
+                if due:
+                    from app.services.data_fetcher import fetch_and_analyze_sectors
+                    await fetch_and_analyze_sectors()
+                    app._sectors_refresh_at = datetime.utcnow()
+                    print("[SCHEDULER] sectors refreshed")
+            except Exception as sec_err:
+                print(f"[SCHEDULER] sectors refresh error: {sec_err}")
+
             if session.get("is_open"):
                 try:
                     from app.services.data_fetcher import refresh_index_bars
