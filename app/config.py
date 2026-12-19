@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
     DESK_PASSWORD: str = ""
+    CRON_SECRET: str = ""
 
     ALPACA_API_KEY: str = ""
     ALPACA_SECRET_KEY: str = ""

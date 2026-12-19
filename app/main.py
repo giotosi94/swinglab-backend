@@ -147,6 +147,10 @@ async def desk_lock(request: Request, call_next):
             return await call_next(request)
         from app.routes.auth import WRITE_PREFIXES, auth_required, token_ok
         if auth_required() and any(path.startswith(p) for p in WRITE_PREFIXES):
+            from app.config import settings
+            cron = request.headers.get("x-cron-secret") or request.query_params.get("cron_secret")
+            if settings.CRON_SECRET and cron == settings.CRON_SECRET:
+                return await call_next(request)
             token = (request.headers.get("authorization") or "").replace("Bearer ", "")
             if not await token_ok(token):
                 return JSONResponse({"detail": "Accesso richiesto"}, status_code=401)
