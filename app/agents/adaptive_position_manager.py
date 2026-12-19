@@ -1145,7 +1145,7 @@ class AdaptivePositionManager(BaseAgent):
             if exit_price <= 0:
                 continue
 
-            bars_doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": 1})
+            bars_doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -260}})
             bars = (bars_doc or {}).get("bars", [])
             if not bars:
                 continue
