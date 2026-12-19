@@ -136,6 +136,23 @@ async def _positions_tick_loop():
                 print(f"[SCHEDULER] skip APM session={session.get('session')}")
         except Exception as e:
             print(f"[SCHEDULER] error: {e}")
+        try:
+            from app.db.mongodb import get_db
+            db = get_db()
+            await db.scheduler_state.update_one(
+                {"_id": "desk"},
+                {"$set": {
+                    "tick_at": datetime.utcnow(),
+                    "sectors_at": getattr(app, "_sectors_refresh_at", None),
+                    "stocks_day": getattr(app, "_stocks_refresh_day", None),
+                    "brief_day": getattr(app, "_brief_day", None),
+                    "report_day": getattr(app, "_report_day", None),
+                    "weekly_day": getattr(app, "_weekly_day", None),
+                }},
+                upsert=True,
+            )
+        except Exception as state_err:
+            print(f"[SCHEDULER] state error: {state_err}")
         await asyncio.sleep(interval)
 
 

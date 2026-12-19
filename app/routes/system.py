@@ -214,6 +214,24 @@ async def system_health():
     except Exception as e:
         jobs["scheduler"] = {"status": "error", "error": str(e)}
     try:
+        state = await db.scheduler_state.find_one({"_id": "desk"}) or {}
+        tick = state.get("tick_at")
+        tick_min = None
+        if tick:
+            tick_min = round((datetime.utcnow() - tick).total_seconds() / 60, 1)
+        jobs["desk"] = {
+            "tick_at": tick.isoformat() if hasattr(tick, "isoformat") else tick,
+            "tick_min_ago": tick_min,
+            "sectors_at": state.get("sectors_at").isoformat() if hasattr(state.get("sectors_at"), "isoformat") else state.get("sectors_at"),
+            "stocks_day": state.get("stocks_day"),
+            "brief_day": state.get("brief_day"),
+            "report_day": state.get("report_day"),
+            "weekly_day": state.get("weekly_day"),
+            "status": "ok" if tick_min is not None and tick_min < 30 else "warning",
+        }
+    except Exception as e:
+        jobs["desk"] = {"status": "error", "error": str(e)}
+    try:
         bf = await db.backfill_jobs.find_one({"_id": "stock_bars_750"}) or {}
         jobs["backfill"] = {
             "status": bf.get("status") or "idle",
