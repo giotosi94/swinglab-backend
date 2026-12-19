@@ -81,6 +81,17 @@ async def _positions_tick_loop():
                     f"positions={result.get('positions')} "
                     f"errors={result.get('errors')}"
                 )
+                # Stock data refresh once per open day. Replaces the morning cron jobs.
+                try:
+                    today = datetime.utcnow().date().isoformat()
+                    if getattr(app, "_stocks_refresh_day", None) != today:
+                        from app.routes.data import _run_stocks_pipeline_locked
+                        app._stocks_refresh_day = today
+                        asyncio.create_task(_run_stocks_pipeline_locked("scheduler"))
+                        print("[SCHEDULER] stocks refresh started")
+                except Exception as stock_err:
+                    print(f"[SCHEDULER] stocks refresh error: {stock_err}")
+
                 # Full pipeline (Alpha + Executor) every tick when open
                 try:
                     pipe = await orch.run()
