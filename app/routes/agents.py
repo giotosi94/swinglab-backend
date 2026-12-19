@@ -478,6 +478,21 @@ async def dps_status():
         })
         key = f"{round(float(mult), 1)}"
         dist[key] = dist.get(key, 0) + 1
+    equity = 0.0
+    regime = 1.0
+    try:
+        from app.services.alpaca_trader import get_account
+        account = await get_account() or {}
+        equity = float(account.get("equity") or 0)
+    except Exception:
+        equity = 0.0
+    try:
+        market = await db.market_context.find_one({"_id": "latest"}) or {}
+        regime = float((market.get("market_regime") or market).get("exposure_multiplier") or market.get("exposure_multiplier") or 1.0)
+    except Exception:
+        regime = 1.0
+    risk_pct = float(params.get("risk_pct_per_trade", 2.0) or 2.0)
+    risk_usd = round(equity * (risk_pct / 100) * regime, 0)
     return {
         "params": {
             "kelly_min_trades": min_trades,
@@ -497,10 +512,20 @@ async def dps_status():
             "current_multiplier": round(multiplier, 2),
         },
         "current_risk_report": {
-            "position_size_pct": params.get("position_size_pct", 12),
+            "position_size_pct": params.get("position_size_pct", 18),
             "kelly_multiplier": round(multiplier, 2),
-            "final_multiplier": round(multiplier, 2),
-            "risk_per_trade_usd": params.get("risk_per_trade_usd", 0),
+            "final_multiplier": round(regime, 2),
+            "risk_pct_per_trade": risk_pct,
+            "risk_per_trade_usd": risk_usd,
+            "equity": equity,
+        },
+        "true_kelly": {
+            "raw_pct": round(kelly_pct * 100, 1),
+            "fractional_pct": round(fractional * 100, 1),
+            "raw_usd": round(equity * kelly_pct, 0) if equity else 0,
+            "fractional_usd": round(equity * fractional, 0) if equity else 0,
+            "used_as": "multiplier",
+            "multiplier": round(multiplier, 2),
         },
         "sizing_history": history,
         "multipliers_distribution": dist,
