@@ -192,8 +192,14 @@ def structural_ladder(bars, price: float = 0, entry: float = 0, side: str = "lon
         "fib_1618": fib["1618"],
         "highs": round(extreme, 2),
     }
-    for index, (level, label) in enumerate(ordered[:4]):
+    for index, (level, label) in enumerate(ordered[:3]):
         slots[keys[index]] = _slot(level, entry, current, sizes[index], label, side)
+    ath = max(highs) if side == "long" else min(lows)
+    t3_price = (slots.get("t3") or {}).get("price") or 0
+    if side == "long" and ath > entry and ath > t3_price:
+        slots["moon"] = _slot(ath, entry, current, 15, "ATH", side)
+    elif side == "short" and ath < entry and (not t3_price or ath < t3_price):
+        slots["moon"] = _slot(ath, entry, current, 15, "ATH", side)
     for key in ("t1", "t2", "t3"):
         slots.setdefault(key, {})
     return slots

@@ -202,15 +202,19 @@ def _max_structure_targets(bars, entry):
             return None
         return distance
 
-    slots = [pct(ladder.get(key)) for key in ("t1", "t2", "t3", "moon")]
+    slots = [pct(ladder.get(key)) for key in ("t1", "t2", "t3")]
     far = [value for value in slots if value]
     if not far:
         return None
+    ath = max((row.get("h") or 0) for row in weekly)
+    moon = round((ath / entry - 1) * 100, 2) if ath > entry else None
+    if moon is not None and moon <= far[-1]:
+        moon = None
     return {
         "t1_pct": far[0],
         "t2_pct": far[1] if len(far) > 1 else None,
         "t3_pct": far[2] if len(far) > 2 else None,
-        "moon_pct": far[3] if len(far) > 3 else None,
+        "moon_pct": moon,
         "source": "weekly",
     }
 
