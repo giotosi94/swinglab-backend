@@ -979,29 +979,30 @@ async def run_backtest(
     reference_tickers = {"SPY"} | set(SECTOR_BOTTOM_CFG.keys())
     tradable_tickers = {tk for tk in universe_sector if tk not in reference_tickers}
     wanted = sorted(tradable_tickers | reference_tickers)
-    # Solo la finestra del test più lo storico per gli indicatori.
-    # 1000 barre per 495 titoli superano i 512 MB di Render.
-    need = days + 220
-    all_bars = await db.stock_bars.find(
-        {"ticker": {"$in": wanted}},
-        {"ticker": 1, "bars": {"$slice": -need}},
-    ).to_list(len(wanted) + 10)
-    if not all_bars:
-        return {"error": "No stock_bars data available"}
-
+    # Finestra del test più lo storico indicatori. A fette, e solo i campi usati:
+    # un colpo solo con 495 titoli supera i 512 MB di Render.
+    need = days + 160
     ticker_bars = {}
     all_dates = set()
-    for doc in all_bars:
-        ticker = doc.get("ticker")
-        bars = doc.get("bars", [])
-        if len(bars) >= 60:
+    for start in range(0, len(wanted), 40):
+        chunk = wanted[start:start + 40]
+        docs = await db.stock_bars.find(
+            {"ticker": {"$in": chunk}},
+            {"ticker": 1, "bars": {"$slice": -need}},
+        ).to_list(len(chunk) + 2)
+        for doc in docs:
+            ticker = doc.get("ticker")
+            raw = doc.get("bars") or []
+            if len(raw) < 60 or not ticker:
+                continue
+            bars = [{"date": b.get("date"), "o": b.get("o"), "h": b.get("h"), "l": b.get("l"), "c": b.get("c"), "v": b.get("v")} for b in raw]
             ticker_bars[ticker] = bars
             if ticker in tradable_tickers or ticker == "SPY":
                 for b in bars:
                     all_dates.add(b["date"])
-
+        del docs
     if not ticker_bars:
-        return {"error": "Not enough bars"}
+        return {"error": "No stock_bars data available"}
 
     sorted_dates = sorted(all_dates)
     backtest_dates = sorted_dates[-days:] if len(sorted_dates) > days else sorted_dates
