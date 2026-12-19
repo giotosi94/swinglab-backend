@@ -17,6 +17,7 @@ from app.routes import system
 from app.routes import crash_deploy
 from app.routes import scheduler as scheduler_routes
 from app.routes import metals as metals_routes
+from app.routes import auth as auth_routes
 from app.config import settings as app_settings
 
 _scheduler_task = None
@@ -134,6 +135,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+@app.middleware("http")
+async def desk_lock(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        path = request.url.path
+        if path.startswith("/api/auth"):
+            return await call_next(request)
+        from app.routes.auth import WRITE_PREFIXES, auth_required, token_ok
+        if auth_required() and any(path.startswith(p) for p in WRITE_PREFIXES):
+            token = (request.headers.get("authorization") or "").replace("Bearer ", "")
+            if not await token_ok(token):
+                return JSONResponse({"detail": "Accesso richiesto"}, status_code=401)
+    return await call_next(request)
+
+app.include_router(auth_routes.router)
 app.include_router(sectors.router, prefix="/api/sectors", tags=["Sectors"])
 app.include_router(assets.router, prefix="/api/assets", tags=["Assets"])
 app.include_router(scanner.router, prefix="/api/scanner", tags=["Scanner"])
