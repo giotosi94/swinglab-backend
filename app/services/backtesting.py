@@ -954,6 +954,7 @@ async def run_backtest(
     max_position_pct: float = 25.0,
     min_cash_reserve_pct: float = 5.0,
     risk_params: dict = None,
+    on_progress=None,
 ):
     """
     Backtest v2.0 con APM COMPLETO:
@@ -1150,6 +1151,8 @@ async def run_backtest(
     for day_number, date in enumerate(backtest_dates):
         if day_number % 3 == 0:
             await asyncio.sleep(0)
+        if on_progress and day_number % 5 == 0:
+            on_progress(day_number, len(backtest_dates))
         if core_spy_pct > 0 and core_shares == 0 and date in spy_close_by_date:
             core_price = spy_closes_ordered[spy_close_by_date[date] - 1]
             core_invested = cash * core_spy_pct / 100
@@ -1846,6 +1849,9 @@ async def run_backtest(
     spy_return = 0
     spy_sharpe = 0
     spy_max_dd = 0
+    qqq_return = 0
+    qqq_sharpe = 0
+    qqq_max_dd = 0
     beta = 0
     correlation = 0
     aligned_days = 0
@@ -1872,6 +1878,21 @@ async def run_backtest(
                     pt["spy_equity"] = round(starting_capital * (sc / spy_start), 2)
                 else:
                     pt["spy_equity"] = None
+
+    qqq_doc = await db.stock_bars.find_one({"ticker": "QQQ"})
+    if qqq_doc:
+        qqq_bars = [bar for bar in qqq_doc.get("bars", []) if bar["date"] in set(backtest_dates)]
+        qqq_bars.sort(key=lambda bar: bar["date"])
+        if len(qqq_bars) >= 2:
+            qqq_start = qqq_bars[0]["c"]
+            qqq_return = (qqq_bars[-1]["c"] - qqq_start) / qqq_start * 100
+            qqq_risk = _calc_metrics([{"equity": bar["c"]} for bar in qqq_bars], [])
+            qqq_sharpe = qqq_risk.get("sharpe_ratio", 0)
+            qqq_max_dd = qqq_risk.get("max_drawdown_pct", 0)
+            qqq_by_date = {bar["date"]: bar["c"] for bar in qqq_bars}
+            for pt in equity_curve:
+                qc = qqq_by_date.get(pt["date"])
+                pt["qqq_equity"] = round(starting_capital * (qc / qqq_start), 2) if qc is not None else None
 
             # Beta + correlazione sui rendimenti giornalieri (difensivo)
             try:
@@ -1979,7 +2000,11 @@ async def run_backtest(
         ],
         "benchmark": {
             "spy_return_pct": round(spy_return, 2),
+            "qqq_return_pct": round(qqq_return, 2),
             "alpha": round(metrics.get("total_return_pct", 0) - spy_return, 2),
+            "alpha_vs_qqq": round(metrics.get("total_return_pct", 0) - qqq_return, 2),
+            "qqq_sharpe": qqq_sharpe,
+            "qqq_max_drawdown_pct": qqq_max_dd,
             "spy_sharpe": spy_sharpe,
             "spy_max_drawdown_pct": spy_max_dd,
             "sharpe_vs_spy": round(metrics.get("sharpe_ratio", 0) - spy_sharpe, 2),

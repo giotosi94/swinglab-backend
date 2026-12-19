@@ -1033,9 +1033,12 @@ async def _execute_backtest_job(job_id, kwargs, preset_name):
         _BACKTEST_STATE["current_job"] = job_id
         job["status"] = "running"
         job["started_at"] = _dt.utcnow().isoformat()
+        job["progress"] = {"day": 0, "days": kwargs.get("days") or 0, "pct": 0}
         print(f"[BACKTEST] job {job_id} started: days={kwargs.get('days')}")
+        def _on_progress(day, total):
+            job["progress"] = {"day": day, "days": total, "pct": round(day / total * 100, 1) if total else 0}
         try:
-            result = await run_backtest(**kwargs)
+            result = await run_backtest(**kwargs, on_progress=_on_progress)
             result["active_preset"] = preset_name
             result = _plain(result)
             job["status"] = "error" if result.get("error") else "done"
@@ -1117,6 +1120,38 @@ async def backtest_start(
     return {"status": "queued", "job_id": job_id}
 
 
+
+
+@router.get("/backtest/results")
+async def backtest_results(limit: int = 12):
+    """Past backtests, newest first, so two runs can be compared."""
+    db = get_db()
+    rows = await db.backtest_results.find(
+        {},
+        {"result.metrics": 1, "result.benchmark": 1, "result.config": 1, "status": 1, "started_at": 1, "finished_at": 1, "active_preset": 1},
+    ).sort("finished_at", -1).limit(max(1, min(limit, 30))).to_list(30)
+    out = []
+    for row in rows:
+        result = row.get("result") or {}
+        metrics = result.get("metrics") or {}
+        bench = result.get("benchmark") or {}
+        config = result.get("config") or {}
+        out.append({
+            "job_id": str(row.get("_id")),
+            "status": row.get("status"),
+            "started_at": row.get("started_at"),
+            "finished_at": row.get("finished_at"),
+            "preset": row.get("active_preset"),
+            "days": config.get("days"),
+            "return_pct": metrics.get("total_return_pct"),
+            "spy_return_pct": bench.get("spy_return_pct"),
+            "qqq_return_pct": bench.get("qqq_return_pct"),
+            "alpha": bench.get("alpha"),
+            "alpha_vs_qqq": bench.get("alpha_vs_qqq"),
+            "max_drawdown_pct": metrics.get("max_drawdown_pct"),
+        })
+    return {"results": out, "count": len(out)}
+
 @router.get("/backtest/job/{job_id}")
 async def backtest_job(job_id: str):
     job = _BACKTEST_JOBS.get(job_id)
@@ -1130,7 +1165,12 @@ async def backtest_job(job_id: str):
     if job.get("started_at"):
         end = _dt.fromisoformat(job["finished_at"]) if job.get("finished_at") else _dt.utcnow()
         elapsed = round((end - _dt.fromisoformat(job["started_at"])).total_seconds(), 1)
-    return {**job, "elapsed_s": elapsed}
+    progress = job.get("progress") or {}
+    eta_s = None
+    pct = progress.get("pct") or 0
+    if elapsed and pct > 1:
+        eta_s = round(elapsed * (100 - pct) / pct, 0)
+    return {**job, "elapsed_s": elapsed, "eta_s": eta_s}
 
 
 @router.post("/backtest/run")
