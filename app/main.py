@@ -55,17 +55,36 @@ async def _positions_tick_loop():
             except Exception as snap_err:
                 print(f"[SCHEDULER] equity snapshot error: {snap_err}")
 
-            # Sectors once an hour, market open or not. Replaces the external cron.
+            # Sectors and macro once an hour. Replaces the external crons.
             try:
                 last = getattr(app, "_sectors_refresh_at", None)
                 due = not last or (datetime.utcnow() - last).total_seconds() > 3600
                 if due:
                     from app.services.data_fetcher import fetch_and_analyze_sectors
                     await fetch_and_analyze_sectors()
+                    from app.routes.data import refresh_market_data
+                    await refresh_market_data()
                     app._sectors_refresh_at = datetime.utcnow()
-                    print("[SCHEDULER] sectors refreshed")
+                    print("[SCHEDULER] sectors and macro refreshed")
             except Exception as sec_err:
                 print(f"[SCHEDULER] sectors refresh error: {sec_err}")
+
+            # Telegram briefs, once each, weekdays. Times in UTC: 13:00 = 14:00 CET, 21:30 = 22:30 CET.
+            try:
+                now = datetime.utcnow()
+                day = now.date().isoformat()
+                if now.weekday() < 5 and now.hour == 13 and getattr(app, "_brief_day", None) != day:
+                    from app.services.telegram_bot import send_daily_briefing
+                    await send_daily_briefing()
+                    app._brief_day = day
+                    print("[SCHEDULER] morning brief sent")
+                if now.weekday() < 5 and now.hour == 21 and now.minute >= 30 and getattr(app, "_report_day", None) != day:
+                    from app.services.telegram_bot import send_evening_report
+                    await send_evening_report()
+                    app._report_day = day
+                    print("[SCHEDULER] evening report sent")
+            except Exception as brief_err:
+                print(f"[SCHEDULER] brief error: {brief_err}")
 
             if session.get("is_open"):
                 try:
@@ -101,10 +120,16 @@ async def _positions_tick_loop():
                 # Weekly ML retrain (Sunday)
                 try:
                     from datetime import datetime
-                    if datetime.utcnow().weekday() == 6:
+                    if datetime.utcnow().weekday() == 6 and getattr(app, "_weekly_day", None) != datetime.utcnow().date().isoformat():
                         from app.routes.ml import weekly_retrain
                         result = await weekly_retrain()
                         print(f"[SCHEDULER] weekly retrain: {result}")
+                        try:
+                            await orch.apm.learn()
+                            print("[SCHEDULER] APM weekly learn done")
+                        except Exception as learn_err:
+                            print(f"[SCHEDULER] APM learn error: {learn_err}")
+                        app._weekly_day = datetime.utcnow().date().isoformat()
                 except Exception as retrain_err:
                     print(f"[SCHEDULER] retrain error: {retrain_err}")
             else:
