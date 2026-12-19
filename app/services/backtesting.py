@@ -1031,7 +1031,6 @@ async def run_backtest(
     date_idx_map = {}
     for tk, bars in ticker_bars.items():
         date_idx_map[tk] = {b["date"]: i for i, b in enumerate(bars)}
-    del all_bars
     ticker_series = {tk: _build_series(bars) for tk, bars in ticker_bars.items()}
     sector_bottom_cache = {}   # date -> {sector: weight}
     sector_bottom_hits = {}    # sector -> count (debug)
