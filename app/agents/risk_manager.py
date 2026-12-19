@@ -38,7 +38,7 @@ class RiskManager(BaseAgent):
             "kelly_min_trades": 20,
             "kelly_fractional_factor": 0.25,
             "max_live_enabled": False,
-            "max_live_slots": 4,
+            "max_live_slots": 6,
             "max_min_risk_reward": 1.0,
             "trend_live_enabled": False,
             "trend_live_slots": 4,
@@ -173,7 +173,7 @@ class RiskManager(BaseAgent):
 
         db = get_db()
         max_live_enabled = bool(params.get("max_live_enabled", False))
-        max_live_slots = int(params.get("max_live_slots", 4)) if max_live_enabled else 0
+        max_live_slots = int(params.get("max_live_slots", 6)) if max_live_enabled else 0
         trend_live_enabled = bool(params.get("trend_live_enabled", False))
         trend_live_slots = int(params.get("trend_live_slots", 4)) if trend_live_enabled else 0
         open_symbols_list = [p.get("symbol") for p in positions if p.get("symbol")]

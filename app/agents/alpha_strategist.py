@@ -191,7 +191,7 @@ class AlphaStrategist(BaseAgent):
             "short_slots": 2,
             "short_max_notional": 5000,
             "short_min_rsi": 55,
-            "max_live_slots": 4,
+            "max_live_slots": 6,
             "max_stop_cap_pct": 8.0,
             "max_target_atr_mult": 4.0,
             "trend_live_enabled": False,
@@ -1146,7 +1146,7 @@ class AlphaStrategist(BaseAgent):
             -row["max_score"],
             row.get("conditional", False),
         ))
-        slots = int(params.get("max_live_slots", 4)) * 2
+        slots = int(params.get("max_live_slots", 6)) * 2
         selected = rows[:slots]
         if selected:
             ranking = ", ".join(
@@ -1420,7 +1420,7 @@ class AlphaStrategist(BaseAgent):
                     continue
                 if sent >= 2 or await db.telegram_alerts.find_one({"ticker": c["ticker"], "status": status}):
                     continue
-                doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": {"$slice": -140}})
+                doc = await db.stock_bars.find_one({"ticker": c["ticker"]}, {"bars": {"$slice": -520}})
                 bars = (doc or {}).get("bars") or []
                 from app.services.structure_targets import structural_ladder
                 price = float(c.get("price") or 0)
@@ -1433,7 +1433,7 @@ class AlphaStrategist(BaseAgent):
                     slot = ladder.get(slot_name) or {}
                     if slot.get("price"):
                         levels[slot_name] = slot
-                img, poc = render_chart(c["ticker"], bars, levels)
+                img, poc = render_chart(c["ticker"], bars[-90:], levels)
                 if poc:
                     levels["poc"] = poc
                 if not img:

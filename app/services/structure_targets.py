@@ -173,18 +173,20 @@ def structural_ladder(bars, price: float = 0, entry: float = 0, side: str = "lon
     if len(rows) < 30 or current <= 0:
         return {"source": "none", "t1": {}, "t2": {}, "t3": {}, "side": side}
     weekly = _weekly(rows)
-    frame = weekly if len(weekly) >= 30 else rows
+    frame = weekly if len(weekly) >= 26 else rows
     highs = [row["h"] for row in frame]
     lows = [row["l"] for row in frame]
     volumes = [row["v"] for row in frame]
     found = _chart_levels(highs, lows, volumes, current, side)
     ordered = _dedupe(found, side)
+    # Un livello sotto il 4% è rumore daily, non un target weekly.
+    ordered = [(level, label) for level, label in ordered if abs(level / current - 1) >= 0.04]
     sizes = (30, 30, 25, 15)
     keys = ("t1", "t2", "t3", "moon")
     extreme = max(highs) if side == "long" else min(lows)
     fib = _fib_extensions(min(lows), max(highs), side)
     slots = {
-        "source": "structure",
+        "source": "weekly" if frame is weekly else "structure",
         "side": side,
         "fib_1272": fib["1272"],
         "fib_1618": fib["1618"],

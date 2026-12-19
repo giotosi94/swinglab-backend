@@ -119,7 +119,7 @@ def render_chart(ticker: str, bars: list, levels: dict):
         color = palette.get(label, "#94a3b8")
         ax.axhline(value, color=color, linestyle="-" if label in ("Entrata", "Entry") else "--", linewidth=1.0, alpha=0.95, zorder=1)
         ax.annotate(
-            f"{label}  {value:.2f}",
+            f"{label}  {value:.2f}  {(value / last - 1) * 100:+.1f}%",
             xy=(count - 1, value),
             xytext=(count + 1.5, label_y),
             color=color,
@@ -153,7 +153,7 @@ def render_chart(ticker: str, bars: list, levels: dict):
     title_color = "#ef4444" if state == "INFERNO" else "#f59e0b" if state == "DRAWDOWN" else "#f8fafc"
     first = str(bars[0].get("date") or "")[:10]
     end = str(bars[-1].get("date") or "")[:10]
-    ax.set_title(f"{ticker}   1D   {first}  →  {end}   {state} {drawdown:.0f}%", color=title_color, fontsize=11, loc="left")
+    ax.set_title(f"{ticker}   daily · target weekly   {first}  →  {end}   {state} {drawdown:.0f}%", color=title_color, fontsize=11, loc="left")
 
     fig.tight_layout()
     buf = io.BytesIO()
@@ -184,6 +184,7 @@ def build_caption(ticker: str, levels: dict, quality: str, status: str) -> str:
         value, label = price_of(levels.get(key))
         if not value:
             continue
-        lines.append(f"{order}. {label or key.upper()} {value}")
+        dist = f" ({(value / entry - 1) * 100:+.1f}%)" if entry else ""
+        lines.append(f"{order}. {label or key.upper()} {value}{dist}")
         order += 1
     return "\n".join(lines)
