@@ -73,6 +73,9 @@ async def connect_db():
         await db.trailing_stops.create_index("ticker", unique=True)
 
         await db.watchlist.create_index("ticker", unique=True)
+        await db.telegram_alerts.create_index([("ticker", 1), ("status", 1)])
+        await db.alpaca_orders.create_index([("symbol", 1), ("created_at", -1)])
+        await db.sentiment_cache.create_index("_id")
 
         print("✅ MongoDB indexes created")
     except Exception as e:

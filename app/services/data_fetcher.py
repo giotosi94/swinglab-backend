@@ -262,16 +262,13 @@ async def fetch_long_history_symbol(client, symbol, target_bars=750):
 
 async def get_bars_coverage(target_bars=750):
     db = get_db()
-    docs = await db.stock_bars.find({}, {"ticker": 1, "bar_count": 1, "bars": 1}).to_list(600)
-    counts = []
-    for doc in docs:
-        if not doc.get("ticker"):
-            continue
-        count = doc.get("bar_count")
-        if count is None:
-            count = len(doc.get("bars") or [])
-        counts.append(count)
-    counts.sort()
+    docs = await db.stock_bars.aggregate([
+        {"$project": {
+            "ticker": 1,
+            "n": {"$ifNull": ["$bar_count", {"$size": {"$ifNull": ["$bars", []]}}]},
+        }},
+    ]).to_list(600)
+    counts = sorted(doc.get("n") or 0 for doc in docs if doc.get("ticker"))
     complete = sum(1 for count in counts if count >= target_bars)
     return {
         "target_bars": target_bars,

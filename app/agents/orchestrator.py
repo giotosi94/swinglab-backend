@@ -191,7 +191,7 @@ class Orchestrator:
                 apm_ml_map = {}
                 apm_assets = None
                 try:
-                    apm_assets = await db.assets.find({}, APM_ASSET_PROJECTION).to_list(400)
+                    apm_assets = await db.assets.find({}, APM_ASSET_PROJECTION).to_list(600)
                     apm_ml_map = await self.alpha._load_ml_predictions(db, apm_assets, market_context)
                 except Exception as e:
                     print(f"  APM ml_map load error: {e}")

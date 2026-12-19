@@ -810,16 +810,15 @@ class AlphaStrategist(BaseAgent):
         Risolve il R/R schiacciato a 1.0 sui titoli estesi: target proporzionale
         alla volatilità + setup, stop stretto ATR-based → R/R realistici.
         """
+        tickers = [c["ticker"] for c in candidates if c.get("ticker")]
+        bar_docs = await db.stock_bars.find(
+            {"ticker": {"$in": tickers}},
+            {"ticker": 1, "bars": {"$slice": -ATR_BARS}},
+        ).to_list(len(tickers) or 1)
+        bars_by = {doc["ticker"]: doc.get("bars") or [] for doc in bar_docs}
         for c in candidates:
             try:
-                # Il calcolo usa 14 periodi: chiedere a MongoDB solo le
-                # ultime barre evita di caricare in memoria tutto lo storico
-                # di ogni candidato.
-                doc = await db.stock_bars.find_one(
-                    {"ticker": c["ticker"]},
-                    {"bars": {"$slice": -ATR_BARS}},
-                )
-                bars = (doc or {}).get("bars", [])
+                bars = bars_by.get(c["ticker"]) or []
                 if len(bars) < 16:
                     continue
                 price = c["price"]
@@ -1303,7 +1302,7 @@ class AlphaStrategist(BaseAgent):
         # La versione precedente escludeva solo tre campi e quindi caricava
         # in RAM anche tutto max_strategy per 300 titoli. Ne' il calcolo
         # della confluence ne' i modelli ML lo usano.
-        assets = await db.assets.find({}, ASSET_PROJECTION).to_list(400)
+        assets = await db.assets.find({}, ASSET_PROJECTION).to_list(600)
 
         ml_map = await self._load_ml_predictions(db, assets, market_ctx)
         print(f"  📊 ML data loaded: {len(ml_map)} tickers with predictions")
