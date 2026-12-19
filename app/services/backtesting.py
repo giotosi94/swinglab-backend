@@ -314,6 +314,42 @@ def _sector_study(ticker_bars, ticker_to_sector, date_idx_map, backtest_dates, t
     }
 
 
+
+def _lead_on(ticker_bars, date_idx_map, date):
+    """Rialzo stretto: SPY batte l'equal weight. Altrimenti il libro sta fermo."""
+    spy = ticker_bars.get("SPY") or []
+    rsp = ticker_bars.get("RSP") or []
+    si = date_idx_map.get("SPY", {}).get(date)
+    ri = date_idx_map.get("RSP", {}).get(date)
+    if si is None or ri is None or si < 60 or ri < 60:
+        return False
+    return spy[si]["c"] / spy[si - 60]["c"] > rsp[ri]["c"] / rsp[ri - 60]["c"]
+
+
+def _lead_signal(series, idx, qqq_series, qqq_idx):
+    """Leader: vicino ai massimi, sopra le medie, più forte di QQQ."""
+    if idx < 120 or qqq_idx is None or qqq_idx < 60:
+        return None
+    closes = series["c"]
+    price = closes[idx]
+    if price <= 0:
+        return None
+    high = max(series["h"][idx - 120:idx + 1])
+    if price < high * 0.92:
+        return None
+    ema20 = series["ema20"][idx]
+    ema50 = series["ema50"][idx]
+    if not (price > ema20 > ema50):
+        return None
+    qqq = qqq_series["c"]
+    stock_move = price / closes[idx - 60] - 1
+    qqq_move = qqq[qqq_idx] / qqq[qqq_idx - 60] - 1
+    if stock_move <= qqq_move:
+        return None
+    stop = min(ema50, price * 0.92)
+    return {"score": round((stock_move - qqq_move) * 100, 2), "entry": price, "stop": stop}
+
+
 def _weekly_trend_bt(bars_slice):
     """MTF Light per backtest: raggruppa le daily in settimane (blocchi di 5)."""
     if len(bars_slice) < 60:
@@ -1051,6 +1087,8 @@ async def run_backtest(
     core_spy_pct: float = 0.0,
     use_max_strategy: bool = True,
     use_alpha: bool = True,
+    use_leadership: bool = False,
+    lead_slots: int = 4,
     max_slots: int = 3,
     max_stop_cap_pct: float = 15.0,
     max_cycle_filter: bool = False,
@@ -1359,7 +1397,7 @@ async def run_backtest(
             entry = pos["entry_price"]
             pos["last_price"] = close
 
-            if use_apm:
+            if use_apm and pos.get("channel") != "LEAD":
                 # APM Adaptive scale-out multi-target
                 pnl_pct_high = (high - entry) / entry * 100
                 entry_idx = pos.get("entry_index", backtest_date_index.get(pos["entry_date"], 0))
@@ -1455,6 +1493,25 @@ async def run_backtest(
                             "reason": "APM_EXIT_PROXY", "negative_factors": negative_factors,
                         })
                         apm_exit_proxy_events += 1
+                        del positions[ticker]
+                        continue
+
+
+                if pos.get("channel") == "LEAD" and holding_days >= min_holding_days:
+                    idx_now = date_idx_map.get(ticker, {}).get(date)
+                    regime_off = not _lead_on(ticker_bars, date_idx_map, date)
+                    lost_trend = idx_now is not None and close < ticker_series[ticker]["ema20"][idx_now]
+                    if regime_off or lost_trend:
+                        exit_price = close
+                        pnl_d = (exit_price - entry) * pos["shares"]
+                        cash += exit_price * pos["shares"]
+                        trades.append({
+                            "ticker": ticker, "entry_date": pos["entry_date"], "exit_date": date,
+                            "entry_price": round(entry, 2), "exit_price": round(exit_price, 2),
+                            "shares": pos["shares"], "initial_shares": pos["initial_shares"],
+                            "pnl_pct": round((exit_price / entry - 1) * 100, 2), "pnl_dollar": round(pnl_d, 2),
+                            "reason": "LEAD_OFF" if regime_off else "LEAD_LOST_TREND",
+                        })
                         del positions[ticker]
                         continue
 
@@ -1741,6 +1798,30 @@ async def run_backtest(
                         trend_ticker, signal["score"], signal["entry_price"], signal["target_price"],
                         signal["stop_price"], "trend_leadership", 0, signal["score"], 0.0, {}, "TREND",
                     ))
+
+            if use_leadership and _lead_on(ticker_bars, date_idx_map, date):
+                open_lead = sum(1 for p in positions.values() if p.get("channel") == "LEAD")
+                free = max(0, lead_slots - open_lead)
+                qqq_series = ticker_series.get("QQQ")
+                qqq_idx = date_idx_map.get("QQQ", {}).get(date)
+                leads = []
+                held = set(positions) | {item[0] for item in selected}
+                for ticker, series in ticker_series.items():
+                    if ticker in held or ticker not in tradable_tickers:
+                        continue
+                    idx = date_idx_map.get(ticker, {}).get(date)
+                    if idx is None:
+                        continue
+                    signal = _lead_signal(series, idx, qqq_series, qqq_idx) if qqq_series else None
+                    if signal:
+                        leads.append((ticker, signal))
+                leads.sort(key=lambda item: item[1]["score"], reverse=True)
+                for ticker, signal in leads[:free]:
+                    selected.append((
+                        ticker, signal["score"], signal["entry"], signal["entry"] * 1.4,
+                        signal["stop"], "leadership", 0, signal["score"], 0.0, {}, "LEAD",
+                    ))
+
             for ticker, conf, entry_price, target_price, stop_price, setup, sec_weight, confluence_before_sector, sector_adjustment, sector_signal, channel in selected:
                 size_mult = 1.0 + min(0.5, sec_weight / 46) if sec_weight > 0 else 1.0
                 regime_multiplier = 1.0
@@ -1939,9 +2020,9 @@ async def run_backtest(
         position["channel"] = position_channels.get((position.get("ticker"), position.get("entry_date")), "ALPHA")
     channel_metrics = {
         channel_name: _calc_position_metrics([p for p in position_trades if p.get("channel") == channel_name])
-        for channel_name in ("ALPHA", "TREND", "MAX")
+        for channel_name in ("ALPHA", "TREND", "MAX", "LEAD")
     }
-    for channel_name in ("ALPHA", "TREND", "MAX"):
+    for channel_name in ("ALPHA", "TREND", "MAX", "LEAD"):
         channel_metrics[channel_name]["pnl_dollar"] = round(sum(
             p.get("pnl_dollar", 0) for p in position_trades if p.get("channel") == channel_name
         ), 2)
@@ -2082,6 +2163,8 @@ async def run_backtest(
             "core_spy_pct": core_spy_pct,
             "use_max_strategy": use_max_strategy,
             "use_alpha": use_alpha,
+            "use_leadership": use_leadership,
+            "lead_slots": lead_slots,
             "max_slots": max_slots,
             "max_stop_cap_pct": max_stop_cap_pct,
             "max_cycle_filter": max_cycle_filter,
