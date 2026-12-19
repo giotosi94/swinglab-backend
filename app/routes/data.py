@@ -878,6 +878,10 @@ async def bars_history_backfill_status(target_bars: int = 750):
     db = get_db()
     job_id = f"stock_bars_{target_bars}"
     job = await db.backfill_jobs.find_one({"_id": job_id}) or {"_id": job_id, "status": "not_started", "target_bars": target_bars}
+    if job.get("status") == "running" and job.get("total") and job.get("processed", 0) >= job.get("total"):
+        from datetime import datetime
+        await db.backfill_jobs.update_one({"_id": job_id}, {"$set": {"status": "completed", "finished_at": datetime.utcnow()}})
+        job["status"] = "completed"
     job["_id"] = str(job["_id"])
     job["coverage"] = await get_bars_coverage(target_bars)
     for key in ("started_at", "updated_at", "finished_at"):
