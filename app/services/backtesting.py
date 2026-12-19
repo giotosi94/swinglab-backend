@@ -942,7 +942,7 @@ async def run_backtest(
     trend_rs_lookback: int = 126,
     trend_slots: int = 4,
     core_spy_pct: float = 0.0,
-    use_max_strategy: bool = False,
+    use_max_strategy: bool = True,
     max_slots: int = 3,
     max_stop_cap_pct: float = 15.0,
     max_cycle_filter: bool = False,

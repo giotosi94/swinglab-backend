@@ -5,11 +5,11 @@ from datetime import datetime, timedelta
 import pandas as pd
 
 from app.db.mongodb import get_db
-from app.services.max_strategy import analyze_max_strategy
+from app.services.max_strategy import analyze_max_strategy, LIVE_CYCLE_GATES
 from app.services.cycle_history import compute_cycle_static, cycle_position
 
-SCAN_VERSION = "max_structure_v1_6_0"
-SCAN_GATES = {"apply_upper_block": False, "allow_rounding_exemption": True, "min_headroom_atr": 0.0}
+SCAN_VERSION = "max_structure_v1_6_1"
+SCAN_GATES = dict(LIVE_CYCLE_GATES)
 TRACKED_STATUSES = ("ARMED", "TRIGGERED", "CONFIRMED_4H", "CONFIRMED_DAILY", "WAIT_RETEST")
 REFERENCE_TICKERS = {"SPY", "XLK", "XLF", "XLV", "XLI", "XLY", "XLP", "XLE", "XLU", "XLB", "XLRE", "XLC"}
 MIN_HISTORY_BARS = 160
