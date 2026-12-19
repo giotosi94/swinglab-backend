@@ -1545,6 +1545,17 @@ async def fetch_and_analyze_stocks(force=False):
 
     # Metalli e indici: stesso motore delle azioni (profilo volumi, POC, Max).
     # Non sono nel paniere settoriale, ma senza questo giro lo short non ha dati.
+    # Titoli aggiunti dopo, con un settore già assegnato: entrano da soli.
+    async for asset in db.assets.find(
+        {"sector_code": {"$in": list(SECTOR_STOCKS)}},
+        {"ticker": 1, "sector_code": 1},
+    ):
+        ticker = asset.get("ticker")
+        sector_code = asset.get("sector_code")
+        if ticker and sector_code and ticker not in ticker_to_sector:
+            all_tickers.append(ticker)
+            ticker_to_sector[ticker] = sector_code
+
     for ticker, sector_code in (
         ("GLD", "METALS"), ("SLV", "METALS"),
         ("SPY", "INDEX"), ("QQQ", "INDEX"), ("IWM", "INDEX"),

@@ -228,7 +228,7 @@ async def get_sector_relative_strength(
             "confluence": 1, "rsi": 1, "price": 1, "mtf": 1, "poc_shift": 1,
             "alpha_snapshot": 1,
         },
-    ).to_list(400)
+    ).to_list(700)
 
     best_stocks = {}
 
@@ -468,7 +468,7 @@ async def rebuild_sector_bottom_breadth(db=None, days=252, force=False):
     assets = await db.assets.find(
         {"sector_code": {"$in": SECTOR_CODES}, "data_eligible": {"$ne": False}},
         {"ticker": 1, "sector_code": 1},
-    ).to_list(400)
+    ).to_list(700)
     ticker_sector = {
         asset.get("ticker"): asset.get("sector_code")
         for asset in assets
@@ -477,7 +477,7 @@ async def rebuild_sector_bottom_breadth(db=None, days=252, force=False):
     docs = await db.stock_bars.find(
         {"ticker": {"$in": list(ticker_sector)}},
         {"ticker": 1, "bars": {"$slice": -472}},
-    ).to_list(400)
+    ).to_list(700)
     sector_dates = {code: {} for code in SECTOR_CODES}
     sector_members = {code: 0 for code in SECTOR_CODES}
     all_dates = set()
