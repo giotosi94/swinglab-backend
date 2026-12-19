@@ -804,7 +804,7 @@ async def get_or_fetch_bars(client, db, symbol):
                 if inserted_in_middle:
                     await db.stock_bars.update_one(
                         {"ticker": symbol},
-                        {"$set": {"bars": all_bars, "last_bar_date": last_bar, "updated_at": now}}
+                        {"$set": {"bars": all_bars, "bar_count": len(all_bars), "last_bar_date": last_bar, "updated_at": now}}
                     )
                 else:
                     if changed:
@@ -812,7 +812,7 @@ async def get_or_fetch_bars(client, db, symbol):
                             {"ticker": symbol},
                             {"$set": {f"bars.{position}": bar for position, bar in changed.items()}}
                         )
-                    update = {"$set": {"last_bar_date": last_bar, "updated_at": now}}
+                    update = {"$set": {"bar_count": len(all_bars), "last_bar_date": last_bar, "updated_at": now}}
                     if appended:
                         update["$push"] = {"bars": {"$each": appended, "$slice": -MAX_STORED_BARS}}
                     await db.stock_bars.update_one({"ticker": symbol}, update)
