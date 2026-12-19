@@ -943,6 +943,7 @@ async def run_backtest(
     trend_slots: int = 4,
     core_spy_pct: float = 0.0,
     use_max_strategy: bool = True,
+    use_alpha: bool = True,
     max_slots: int = 3,
     max_stop_cap_pct: float = 15.0,
     max_cycle_filter: bool = False,
@@ -1548,6 +1549,8 @@ async def run_backtest(
                     trend_signal = _fast_trend_leadership_signal(series, idx, spy_upto_today, _wt, trend_params)
                     if trend_signal:
                         trend_candidates.append((ticker, trend_signal))
+                if not use_alpha:
+                    continue
                 conf, target_price, stop_price, setup = _fast_confluence_and_target(series, idx, use_mtf=use_mtf, use_momentum=use_momentum)
                 entry_close = series["c"][idx]
 
@@ -1973,6 +1976,7 @@ async def run_backtest(
             "trend_slots": trend_slots,
             "core_spy_pct": core_spy_pct,
             "use_max_strategy": use_max_strategy,
+            "use_alpha": use_alpha,
             "max_slots": max_slots,
             "max_stop_cap_pct": max_stop_cap_pct,
             "max_cycle_filter": max_cycle_filter,
