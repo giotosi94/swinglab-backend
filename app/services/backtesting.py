@@ -219,6 +219,42 @@ def _max_structure_targets(bars, entry):
     }
 
 
+
+def _sector_breakdown(trades, ticker_to_sector, ticker_bars, backtest_dates):
+    """Where the book made money, and where each sector ETF went."""
+    books = {}
+    for trade in trades:
+        ticker = trade.get("ticker")
+        sector = ticker_to_sector.get(ticker) or "n/d"
+        book = books.setdefault(sector, {"sector": sector, "pnl": 0.0, "trades": 0, "wins": 0})
+        pnl = trade.get("pnl_dollar") or 0
+        book["pnl"] += pnl
+        book["trades"] += 1
+        if pnl > 0:
+            book["wins"] += 1
+    market = {}
+    if backtest_dates:
+        start, end = backtest_dates[0], backtest_dates[-1]
+        for sector, bars in ticker_bars.items():
+            if sector not in ticker_to_sector.values() and sector not in ("XLK", "XLF", "XLV", "XLI", "XLY", "XLP", "XLE", "XLU", "XLB", "XLRE", "XLC"):
+                continue
+            ordered = [bar for bar in bars if start <= bar.get("date", "") <= end and bar.get("c")]
+            if len(ordered) < 2:
+                continue
+            market[sector] = round((ordered[-1]["c"] / ordered[0]["c"] - 1) * 100, 2)
+    rows = []
+    for sector, book in books.items():
+        rows.append({
+            "sector": sector,
+            "pnl": round(book["pnl"], 2),
+            "trades": book["trades"],
+            "win_rate": round(book["wins"] / book["trades"] * 100, 1) if book["trades"] else 0,
+            "market_pct": market.get(sector),
+        })
+    rows.sort(key=lambda row: row["pnl"], reverse=True)
+    return rows
+
+
 def _weekly_trend_bt(bars_slice):
     """MTF Light per backtest: raggruppa le daily in settimane (blocchi di 5)."""
     if len(bars_slice) < 60:
@@ -1732,6 +1768,7 @@ async def run_backtest(
                 position_channels[(ticker, date)] = channel
                 if channel == "TREND":
                     trend_entries += 1
+                positions[ticker]["sector"] = ticker_to_sector.get(ticker, "")
                 if channel == "MAX":
                     max_stats["entries"] += 1
                     max_stats["entries_by_status"][setup] = max_stats["entries_by_status"].get(setup, 0) + 1
@@ -2044,6 +2081,7 @@ async def run_backtest(
             **apm_position_stats,
         },
         "sector_intelligence_stats": sector_intelligence_stats,
+        "sector_breakdown": _sector_breakdown(trades, ticker_to_sector, ticker_bars, backtest_dates),
         "channel_metrics": channel_metrics,
         "max_stats": max_stats,
         "core_stats": {
