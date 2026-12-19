@@ -136,7 +136,8 @@ async def evaluate_executed(db, lookback_days: int = 0) -> dict:
             {"ticker": sell.get("ticker"), "side": "buy", "date": {"$lte": sell.get("date") or datetime.utcnow()}},
             sort=[("date", -1)],
         )
-        label = position_strategy(sell.get("ticker"), {**(buy or {}), **sell}) or "N/D"
+        identity = buy or sell
+        label = position_strategy(sell.get("ticker"), identity) or position_strategy(sell.get("ticker"), sell) or "N/D"
         entry = float(sell.get("entry_price") or (buy or {}).get("entry_price") or 0)
         exit_p = float(sell.get("exit_price") or 0)
         shares = float(sell.get("shares") or (buy or {}).get("shares") or 0)
