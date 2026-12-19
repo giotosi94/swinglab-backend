@@ -255,6 +255,65 @@ def _sector_breakdown(trades, ticker_to_sector, ticker_bars, backtest_dates):
     return rows
 
 
+
+def _sector_study(ticker_bars, ticker_to_sector, date_idx_map, backtest_dates, trades):
+    """Studio, non filtro: bottom di settore, aziende all'inferno, RSP contro SPY."""
+    sample = backtest_dates[::5] or backtest_dates
+    bottom_days = {}
+    for date in sample:
+        for sector in _sectors_in_bottom_at(ticker_bars, ticker_to_sector, date_idx_map, date):
+            bottom_days[sector] = bottom_days.get(sector, 0) + 1
+    hell = {}
+    for ticker, sector in ticker_to_sector.items():
+        bars = ticker_bars.get(ticker) or []
+        window = [bar for bar in bars if backtest_dates and backtest_dates[0] <= bar.get("date", "") <= backtest_dates[-1]]
+        peak = 0
+        worst = 0
+        for bar in window:
+            high = bar.get("h") or 0
+            low = bar.get("l") or 0
+            peak = max(peak, high)
+            if peak:
+                worst = min(worst, (low / peak - 1) * 100)
+        if worst <= -40:
+            book = hell.setdefault(sector, {"hell": 0, "worst": 0})
+            book["hell"] += 1
+            book["worst"] = min(book["worst"], worst)
+    pnl = {}
+    for trade in trades:
+        sector = ticker_to_sector.get(trade.get("ticker")) or ""
+        if not sector:
+            continue
+        book = pnl.setdefault(sector, {"pnl": 0.0, "trades": 0})
+        book["pnl"] += trade.get("pnl_dollar") or 0
+        book["trades"] += 1
+    rows = []
+    for sector in SECTOR_BOTTOM_CFG:
+        rows.append({
+            "sector": sector,
+            "bottom_weeks": bottom_days.get(sector, 0),
+            "hell": (hell.get(sector) or {}).get("hell", 0),
+            "worst_dd": round((hell.get(sector) or {}).get("worst", 0), 1),
+            "pnl": round((pnl.get(sector) or {}).get("pnl", 0), 2),
+            "trades": (pnl.get(sector) or {}).get("trades", 0),
+        })
+    rows.sort(key=lambda row: row["bottom_weeks"], reverse=True)
+
+    def move(ticker):
+        bars = [bar for bar in (ticker_bars.get(ticker) or []) if backtest_dates and backtest_dates[0] <= bar.get("date", "") <= backtest_dates[-1] and bar.get("c")]
+        if len(bars) < 2:
+            return None
+        return round((bars[-1]["c"] / bars[0]["c"] - 1) * 100, 2)
+
+    return {
+        "sectors": rows,
+        "spy_pct": move("SPY"),
+        "qqq_pct": move("QQQ"),
+        "rsp_pct": move("RSP"),
+        "note": "RSP sopra SPY: corrono le aziende medie, non solo le tech. SPY sopra RSP: rialzo stretto, lo fanno i giganti.",
+    }
+
+
 def _weekly_trend_bt(bars_slice):
     """MTF Light per backtest: raggruppa le daily in settimane (blocchi di 5)."""
     if len(bars_slice) < 60:
@@ -1025,7 +1084,7 @@ async def run_backtest(
         for tk in tickers:
             if not universe_sector.get(tk):
                 universe_sector[tk] = sec
-    reference_tickers = {"SPY"} | set(SECTOR_BOTTOM_CFG.keys())
+    reference_tickers = {"SPY", "QQQ", "RSP"} | set(SECTOR_BOTTOM_CFG.keys())
     tradable_tickers = {tk for tk in universe_sector if tk not in reference_tickers}
     wanted = sorted(tradable_tickers | reference_tickers)
     # Finestra del test più lo storico indicatori. A fette, e solo i campi usati:
@@ -2082,6 +2141,7 @@ async def run_backtest(
         },
         "sector_intelligence_stats": sector_intelligence_stats,
         "sector_breakdown": _sector_breakdown(trades, ticker_to_sector, ticker_bars, backtest_dates),
+        "sector_study": _sector_study(ticker_bars, ticker_to_sector, date_idx_map, backtest_dates, trades),
         "channel_metrics": channel_metrics,
         "max_stats": max_stats,
         "core_stats": {
