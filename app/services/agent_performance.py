@@ -92,14 +92,20 @@ async def evaluate_max(db, lookback_days: int = 90) -> dict:
 
     for p in plans:
         outcomes = p.get("outcomes") or {}
-        # outcomes can be dict with keys like t1_hit, max_return, etc.
         if isinstance(outcomes, dict):
-            fwd = outcomes.get("forward_return_pct") or outcomes.get("return_pct") or outcomes.get("max_return_pct")
-            t1 = outcomes.get("t1_hit") or outcomes.get("target1_hit")
-            if fwd is not None:
+            fwd = (
+                outcomes.get("return_10d_pct")
+                or outcomes.get("return_5d_pct")
+                or outcomes.get("mfe_pct")
+                or outcomes.get("forward_return_pct")
+            )
+            t1 = outcomes.get("t1_hit") or outcomes.get("target1_hit") or (
+                outcomes.get("entry_triggered") and float(outcomes.get("mfe_pct") or 0) > 0
+            )
+            if fwd is not None and outcomes.get("entry_triggered"):
                 returns.append(float(fwd))
                 n += 1
-                if float(fwd) > 0:
+                if float(fwd) > 0 and not outcomes.get("invalidation_reached"):
                     hits += 1
             if t1:
                 t1_hits += 1
