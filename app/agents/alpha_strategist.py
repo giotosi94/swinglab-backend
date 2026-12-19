@@ -1639,11 +1639,7 @@ class AlphaStrategist(BaseAgent):
                 skipped_reasons["setup_filter"] += 1
                 diagnostic["setup_rejected"][stype] = diagnostic["setup_rejected"].get(stype, 0) + 1
                 continue
-            sector_count = open_sectors.count(sector)
-            if sector_count >= max_per_sector:
-                skipped_reasons["sector_full"] += 1
-                diagnostic["sector_full"][sector] = diagnostic["sector_full"].get(sector, 0) + 1
-                continue
+            # Nessun tetto per settore.
 
             # weak_sectors resta un dato osservato, non una penalita': deriva
             # dallo storico dei nostri trade, mentre la leadership del

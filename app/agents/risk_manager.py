@@ -244,8 +244,7 @@ class RiskManager(BaseAgent):
                     rejected_trades.append({**c, "reason": f"SHORT sleeve full ({short_max_pct}%)"}); continue
 
             sector = ticker_to_sector.get(ticker, c.get("sector") or "UNKNOWN")
-            if sector_counts.get(sector, 0) + sum(1 for t in approved_trades if t.get("sector") == sector) >= max_per_sector:
-                rejected_trades.append({**c, "reason": f"Sector {sector} full ({max_per_sector})"}); continue
+            # Nessun tetto per settore: la scelta la fa il ranking, non un numero fisso.
 
             rr = float(c.get("risk_reward") or 0)
             required_rr = min_rr

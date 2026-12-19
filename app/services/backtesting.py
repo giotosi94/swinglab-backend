@@ -1699,10 +1699,20 @@ async def run_backtest(
             max_free = max(0, min(slots, reserved_max - open_max))
             # Rank: rebound STRONG/GOOD first, then score
             quality_rank = {"STRONG": 0, "GOOD": 1, "WEAK": 2, "NONE": 3}
-            max_candidates.sort(key=lambda c: (
-                quality_rank.get((c[10] if len(c) > 10 else "NONE"), 3),
-                -c[1],
-            ))
+            def _sector_lead(ticker):
+                sector = ticker_to_sector.get(ticker)
+                etf = ticker_bars.get(sector) or []
+                rsp = ticker_bars.get("RSP") or []
+                if not sector or not etf or not rsp:
+                    return 0.0
+                ei = date_idx_map.get(sector, {}).get(date)
+                ri = date_idx_map.get("RSP", {}).get(date)
+                if ei is None or ri is None or ei < 60 or ri < 60:
+                    return 0.0
+                sector_move = etf[ei]["c"] / etf[ei - 60]["c"] - 1
+                rsp_move = rsp[ri]["c"] / rsp[ri - 60]["c"] - 1
+                return sector_move - rsp_move
+            max_candidates.sort(key=lambda c: (-_sector_lead(c[0]), -c[1]))
             selected = []
             for max_candidate in max_candidates:
                 if len(selected) >= max_free:
