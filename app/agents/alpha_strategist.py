@@ -1189,7 +1189,7 @@ class AlphaStrategist(BaseAgent):
 
     async def _build_leadership_live_candidates(self, db, assets, open_tickers, exclude, params):
         """Libro Leadership: solo nel rialzo stretto, su chi batte QQQ."""
-        if not params.get("leadership_live_enabled", False):
+        if not params.get("leadership_live_enabled", True):
             return []
         spy = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -61}})
         rsp = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -61}})
