@@ -241,17 +241,18 @@ class AdaptivePositionManager(BaseAgent):
             size_pct = 0
             target_num = 0
 
-            if scaling_enabled and pnl_pct >= t3_pct and last_target_hit < 3:
+            lead = str(buy_trade.get("channel") or "").upper() == "LEAD"
+            if not lead and scaling_enabled and pnl_pct >= t3_pct and last_target_hit < 3:
                 action = "SCALE_OUT"
                 target_num = 3
                 size_pct = t3_size
                 reason = f"URGENT T3 hit (+{pnl_pct:.1f}% >= +{t3_pct}%)"
-            elif scaling_enabled and pnl_pct >= t2_pct and last_target_hit < 2:
+            elif not lead and scaling_enabled and pnl_pct >= t2_pct and last_target_hit < 2:
                 action = "SCALE_OUT"
                 target_num = 2
                 size_pct = t2_size
                 reason = f"URGENT T2 hit (+{pnl_pct:.1f}% >= +{t2_pct}%)"
-            elif scaling_enabled and pnl_pct >= t1_pct and last_target_hit < 1:
+            elif not lead and scaling_enabled and pnl_pct >= t1_pct and last_target_hit < 1:
                 action = "SCALE_OUT"
                 target_num = 1
                 size_pct = t1_size
