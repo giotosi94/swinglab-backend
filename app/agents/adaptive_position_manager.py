@@ -260,7 +260,7 @@ class AdaptivePositionManager(BaseAgent):
                 print(f"  ⚠️ URGENT: {symbol} drop {pnl_pct:.1f}% — review nel prossimo run APM completo")
                 continue
 
-            if action is None and buy_trade.get("channel") == "TREND":
+            if action is None and buy_trade.get("channel") in ("TREND", "LEAD"):
                 buy_date = buy_trade.get("date")
                 hours_held = 999.0
                 if buy_date:

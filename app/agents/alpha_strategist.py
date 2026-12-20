@@ -196,6 +196,8 @@ class AlphaStrategist(BaseAgent):
             "max_target_atr_mult": 4.0,
             "trend_live_enabled": False,
             "trend_live_slots": 4,
+            "leadership_live_enabled": True,
+            "leadership_live_slots": 4,
             "trend_max_from_high_pct": 10.0,
             "trend_max_rsi": 80.0,
             "trend_rs_lookback": 126,  # se ML dice WIN score <30% + in perdita → sell
@@ -1184,6 +1186,64 @@ class AlphaStrategist(BaseAgent):
             return 100.0
         return 100 - 100 / (1 + avg_gain / avg_loss)
 
+
+    async def _build_leadership_live_candidates(self, db, assets, open_tickers, exclude, params):
+        """Libro Leadership: solo nel rialzo stretto, su chi batte QQQ."""
+        if not params.get("leadership_live_enabled", False):
+            return []
+        spy = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -61}})
+        rsp = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -61}})
+        qqq = await db.stock_bars.find_one({"ticker": "QQQ"}, {"bars": {"$slice": -61}})
+        spy_bars = (spy or {}).get("bars") or []
+        rsp_bars = (rsp or {}).get("bars") or []
+        qqq_bars = (qqq or {}).get("bars") or []
+        if len(spy_bars) < 61 or len(rsp_bars) < 61 or len(qqq_bars) < 61:
+            return []
+        if spy_bars[-1]["c"] / spy_bars[0]["c"] <= rsp_bars[-1]["c"] / rsp_bars[0]["c"]:
+            return []
+        qqq_move = qqq_bars[-1]["c"] / qqq_bars[0]["c"] - 1
+        rows = []
+        for asset in assets:
+            ticker = asset.get("ticker", "")
+            if not ticker or ticker in open_tickers or ticker in exclude:
+                continue
+            price = float(asset.get("price") or 0)
+            ema20 = float(asset.get("ema20") or 0)
+            ema50 = float(asset.get("ema50") or 0)
+            if not (price > ema20 > ema50 > 0):
+                continue
+            doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -130}})
+            bars = (doc or {}).get("bars") or []
+            if len(bars) < 61:
+                continue
+            high = max(b.get("h") or 0 for b in bars[-120:])
+            if high <= 0 or price < high * 0.92:
+                continue
+            stock_move = bars[-1]["c"] / bars[-61]["c"] - 1
+            if stock_move <= qqq_move:
+                continue
+            stop = min(ema50, price * 0.92)
+            rows.append({
+                "ticker": ticker,
+                "channel": "LEAD",
+                "price": round(price, 2),
+                "confluence": 60,
+                "trend_rs_excess_pct": round((stock_move - qqq_move) * 100, 2),
+                "setup_score": asset.get("setup_score", 0),
+                "setup_type": "leadership",
+                "sector": asset.get("sector_code", ""),
+                "rsi": asset.get("rsi", 50),
+                "relative_volume": asset.get("relative_volume", 1),
+                "stop_loss": round(stop, 2),
+                "target_price": round(price * 1.4, 2),
+                "target_t2": round(price * 1.6, 2),
+                "target_t3": round(price * 1.8, 2),
+                "target_source": "leadership",
+                "risk_reward": round((price * 0.4) / max(price - stop, 0.01), 2),
+            })
+        rows.sort(key=lambda row: row["trend_rs_excess_pct"], reverse=True)
+        return rows[: int(params.get("leadership_live_slots", 4))]
+
     async def _build_trend_live_candidates(self, db, assets: list, open_tickers: list,
                                            exclude: set, market_ctx: dict, params: dict) -> list:
         if not params.get("trend_live_enabled", False):
@@ -2031,7 +2091,16 @@ class AlphaStrategist(BaseAgent):
             top_candidates = max_live_candidates + [c for c in top_candidates if c["ticker"] not in max_tickers]
             print(f"  🟠 Max live: {len(max_live_candidates)} candidati -> "
                   f"{', '.join(c['ticker'] for c in max_live_candidates)}")
-        trend_live_candidates = await self._build_trend_live_candidates(
+        leadership_live_candidates = await self._build_leadership_live_candidates(
+            db, assets, open_tickers, {c["ticker"] for c in top_candidates if c.get("channel") == "MAX"}, params,
+        )
+        if leadership_live_candidates:
+            lead_tickers = {c["ticker"] for c in leadership_live_candidates}
+            max_part = [c for c in top_candidates if c.get("channel") == "MAX"]
+            rest = [c for c in top_candidates if c.get("channel") != "MAX" and c["ticker"] not in lead_tickers]
+            top_candidates = max_part + leadership_live_candidates + rest
+            print(f"  Leadership live: {len(leadership_live_candidates)} candidati")
+        trend_live_candidates = [] if params.get("leadership_live_enabled") else await self._build_trend_live_candidates(
             db, assets, open_tickers, {c["ticker"] for c in top_candidates if c.get("channel") == "MAX"},
             market_ctx, params,
         )
