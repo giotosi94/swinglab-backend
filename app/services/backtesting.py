@@ -275,10 +275,15 @@ def _sector_study(ticker_bars, ticker_to_sector, date_idx_map, backtest_dates, t
             peak = max(peak, high)
             if peak:
                 worst = min(worst, (low / peak - 1) * 100)
+        book = hell.setdefault(sector, {"names": 0, "dd20": 0, "dd30": 0, "dd40": 0, "worst": 0})
+        book["names"] += 1
+        if worst <= -20:
+            book["dd20"] += 1
+        if worst <= -30:
+            book["dd30"] += 1
         if worst <= -40:
-            book = hell.setdefault(sector, {"hell": 0, "worst": 0})
-            book["hell"] += 1
-            book["worst"] = min(book["worst"], worst)
+            book["dd40"] += 1
+        book["worst"] = min(book["worst"], worst)
     pnl = {}
     for trade in trades:
         sector = ticker_to_sector.get(trade.get("ticker")) or ""
@@ -292,7 +297,11 @@ def _sector_study(ticker_bars, ticker_to_sector, date_idx_map, backtest_dates, t
         rows.append({
             "sector": sector,
             "bottom_weeks": bottom_days.get(sector, 0),
-            "hell": (hell.get(sector) or {}).get("hell", 0),
+            "names": (hell.get(sector) or {}).get("names", 0),
+            "dd20": (hell.get(sector) or {}).get("dd20", 0),
+            "dd30": (hell.get(sector) or {}).get("dd30", 0),
+            "dd40": (hell.get(sector) or {}).get("dd40", 0),
+            "hell": (hell.get(sector) or {}).get("dd40", 0),
             "worst_dd": round((hell.get(sector) or {}).get("worst", 0), 1),
             "pnl": round((pnl.get(sector) or {}).get("pnl", 0), 2),
             "trades": (pnl.get(sector) or {}).get("trades", 0),
@@ -1085,6 +1094,7 @@ async def run_backtest(
     trend_rs_lookback: int = 126,
     trend_slots: int = 4,
     core_spy_pct: float = 0.0,
+    core_qqq_pct: float = 0.0,
     use_max_strategy: bool = True,
     use_alpha: bool = True,
     use_leadership: bool = False,
@@ -1295,6 +1305,8 @@ async def run_backtest(
     last_spy_close = None
     core_spy_pct = max(0.0, min(float(core_spy_pct or 0), 90.0))
     core_shares = 0.0
+    qqq_shares = 0.0
+    qqq_invested = 0.0
     core_invested = 0.0
     crash_cash_in = 0.0
     crash_cash_out = 0.0
@@ -1310,6 +1322,12 @@ async def run_backtest(
             core_invested = cash * core_spy_pct / 100
             core_shares = core_invested / core_price
             cash -= core_invested
+        if core_qqq_pct > 0 and qqq_shares == 0:
+            qqq_bar = _bar_on(ticker_series, ticker_bars, "QQQ", date)
+            if qqq_bar and qqq_bar.get("c"):
+                qqq_invested = cash * core_qqq_pct / 100
+                qqq_shares = qqq_invested / qqq_bar["c"]
+                cash -= qqq_invested
         # ===== 0. CRASH DEPLOY a FETTE progressive (Progetto Alpha) =====
         # Entry scalato: più il mercato crolla, più carichi. Libera capitale dallo
         # swing per avere munizioni. Tiene fino al massimo precedente, poi lascia
@@ -1945,10 +1963,12 @@ async def run_backtest(
 
         park_value = park_shares * last_spy_close if park_shares > 0 and last_spy_close else 0.0
         core_value = core_shares * last_spy_close if core_shares > 0 and last_spy_close else 0.0
+        qqq_bar_now = _bar_on(ticker_series, ticker_bars, "QQQ", date)
+        qqq_value = qqq_shares * qqq_bar_now["c"] if qqq_shares > 0 and qqq_bar_now else 0.0
         if park_value > 0:
             park_days += 1
-        total_equity = cash + positions_value + crash_reserve + spy_deploy_value + park_value + core_value
-        invested_value = positions_value + spy_deploy_value + park_value + core_value
+        total_equity = cash + positions_value + crash_reserve + spy_deploy_value + park_value + core_value + qqq_value
+        invested_value = positions_value + spy_deploy_value + park_value + core_value + qqq_value
         park_value_samples.append(park_value / total_equity * 100 if total_equity > 0 else 0)
         equity_curve.append({
             "date": date,
@@ -1963,6 +1983,9 @@ async def run_backtest(
         park_shares = 0.0
     core_final_value = core_shares * spy_closes_ordered[-1] if core_shares > 0 and spy_closes_ordered else 0.0
     cash += core_final_value
+    qqq_last = _bar_on(ticker_series, ticker_bars, "QQQ", backtest_dates[-1])
+    qqq_final = qqq_shares * qqq_last["c"] if qqq_shares > 0 and qqq_last else 0.0
+    cash += qqq_final
 
     # Chiudi posizioni residue
     last_date = backtest_dates[-1]
@@ -2161,6 +2184,8 @@ async def run_backtest(
             "trend_rs_lookback": trend_params["rs_lookback"],
             "trend_slots": trend_slots,
             "core_spy_pct": core_spy_pct,
+            "core_qqq_pct": core_qqq_pct,
+            "core_qqq_pnl": round(qqq_final - qqq_invested, 2),
             "use_max_strategy": use_max_strategy,
             "use_alpha": use_alpha,
             "use_leadership": use_leadership,
@@ -2226,6 +2251,8 @@ async def run_backtest(
         "max_stats": max_stats,
         "core_stats": {
             "core_spy_pct": core_spy_pct,
+            "core_qqq_pct": core_qqq_pct,
+            "core_qqq_pnl": round(qqq_final - qqq_invested, 2),
             "core_invested": round(core_invested, 2),
             "core_final_value": round(core_final_value, 2),
             "core_pnl_dollar": round(core_final_value - core_invested, 2),
