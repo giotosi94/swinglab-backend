@@ -1500,7 +1500,7 @@ async def run_backtest(
                 if pos.get("channel") == "LEAD" and holding_days >= min_holding_days:
                     idx_now = date_idx_map.get(ticker, {}).get(date)
                     regime_off = not _lead_on(ticker_bars, date_idx_map, date)
-                    lost_trend = idx_now is not None and close < ticker_series[ticker]["ema20"][idx_now]
+                    lost_trend = idx_now is not None and close < ticker_series[ticker]["ema50"][idx_now]
                     if regime_off or lost_trend:
                         exit_price = close
                         pnl_d = (exit_price - entry) * pos["shares"]
