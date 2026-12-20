@@ -12,13 +12,15 @@ def position_strategy(symbol: str, buy: dict = None) -> str:
         return "CRASH DEPLOY"
     buy = buy or {}
     channel = str(buy.get("channel") or "").upper()
-    if channel in ("MAX", "ALPHA", "TREND", "SHORT"):
+    if channel in ("MAX", "ALPHA", "TREND", "SHORT", "LEAD"):
         return channel
     setup = str(buy.get("setup_type") or "").lower()
     if setup.startswith("max"):
         return "MAX"
     if setup.startswith("trend"):
         return "TREND"
+    if setup == "leadership":
+        return "LEAD"
     if "short" in setup:
         return "SHORT"
     agent = str(buy.get("agent") or "").lower()
