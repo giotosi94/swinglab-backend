@@ -359,6 +359,29 @@ def _lead_signal(series, idx, qqq_series, qqq_idx):
     return {"score": round((stock_move - qqq_move) * 100, 2), "entry": price, "stop": stop}
 
 
+
+def _sectors_capitulating(ticker_bars, ticker_to_sector, date_idx_map, date, level=-30.0, share=0.5):
+    """Settori dove, oggi, almeno metà dei nomi è sotto il -30% dal massimo recente."""
+    counts = {}
+    for ticker, sector in ticker_to_sector.items():
+        if sector not in SECTOR_BOTTOM_CFG:
+            continue
+        idx = date_idx_map.get(ticker, {}).get(date)
+        if idx is None or idx < 20:
+            continue
+        bars = ticker_bars.get(ticker) or []
+        window = bars[max(0, idx - 119):idx + 1]
+        peak = max((bar.get("h") or 0) for bar in window) if window else 0
+        close = bars[idx].get("c") or 0
+        if peak <= 0 or close <= 0:
+            continue
+        book = counts.setdefault(sector, [0, 0])
+        book[1] += 1
+        if (close / peak - 1) * 100 <= level:
+            book[0] += 1
+    return {sector for sector, (hit, total) in counts.items() if total >= 8 and hit / total >= share}
+
+
 def _weekly_trend_bt(bars_slice):
     """MTF Light per backtest: raggruppa le daily in settimane (blocchi di 5)."""
     if len(bars_slice) < 60:
@@ -1098,6 +1121,7 @@ async def run_backtest(
     use_max_strategy: bool = True,
     use_alpha: bool = True,
     use_leadership: bool = False,
+    use_bottom_entry: bool = False,
     lead_slots: int = 4,
     max_slots: int = 3,
     max_stop_cap_pct: float = 15.0,
@@ -1642,6 +1666,7 @@ async def run_backtest(
                     max_setups[signal["ticker"]] = {**signal, "start_index": backtest_date_index.get(date, 0)}
                     max_stats["setups_activated"] += 1
             today_index = backtest_date_index.get(date, 0)
+            bottom_today = _sectors_capitulating(ticker_bars, ticker_to_sector, date_idx_map, date) if use_bottom_entry else set()
             for max_ticker in list(max_setups.keys()):
                 setup_info = max_setups[max_ticker]
                 if max_ticker in positions:
@@ -1710,6 +1735,9 @@ async def run_backtest(
                     atr_value = setup_info.get("atr14") or entry_px * 0.02
                     target_pct = min(40.0, max(8.0, atr_value / entry_px * 100 * 4.0))
                     target_price = entry_px * (1 + target_pct / 100)
+                if use_bottom_entry and ticker_to_sector.get(max_ticker) not in bottom_today:
+                    max_stats["bottom_blocked"] = max_stats.get("bottom_blocked", 0) + 1
+                    continue
                 max_candidates.append((
                     max_ticker, float(setup_info.get("max_score") or 0), entry_px, target_price,
                     stop_px, f"max_{(status or '').lower()}", 0, 0, 0.0, {}, "MAX",
@@ -2189,6 +2217,7 @@ async def run_backtest(
             "use_max_strategy": use_max_strategy,
             "use_alpha": use_alpha,
             "use_leadership": use_leadership,
+            "use_bottom_entry": use_bottom_entry,
             "lead_slots": lead_slots,
             "max_slots": max_slots,
             "max_stop_cap_pct": max_stop_cap_pct,
