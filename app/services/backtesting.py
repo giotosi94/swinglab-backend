@@ -360,18 +360,18 @@ def _lead_signal(series, idx, qqq_series, qqq_idx):
 
 
 
-def _sectors_capitulating(ticker_bars, ticker_to_sector, date_idx_map, date, level=-30.0, share=0.5):
-    """Settori dove, oggi, almeno metà dei nomi è sotto il -30% dal massimo recente."""
+def _sectors_capitulating(ticker_bars, ticker_to_sector, date_idx_map, date, level=-20.0, share=0.4):
+    """Settori dove, oggi, almeno il 40% dei nomi è sotto il -20% dal massimo visto fino a oggi."""
     counts = {}
     for ticker, sector in ticker_to_sector.items():
         if sector not in SECTOR_BOTTOM_CFG:
             continue
         idx = date_idx_map.get(ticker, {}).get(date)
-        if idx is None or idx < 20:
+        if idx is None or idx < 60:
             continue
         bars = ticker_bars.get(ticker) or []
-        window = bars[max(0, idx - 119):idx + 1]
-        peak = max((bar.get("h") or 0) for bar in window) if window else 0
+        seen = bars[:idx + 1]
+        peak = max((bar.get("h") or 0) for bar in seen) if seen else 0
         close = bars[idx].get("c") or 0
         if peak <= 0 or close <= 0:
             continue
@@ -1667,6 +1667,8 @@ async def run_backtest(
                     max_stats["setups_activated"] += 1
             today_index = backtest_date_index.get(date, 0)
             bottom_today = _sectors_capitulating(ticker_bars, ticker_to_sector, date_idx_map, date) if use_bottom_entry else set()
+            if use_bottom_entry and bottom_today:
+                max_stats["bottom_days"] = max_stats.get("bottom_days", 0) + 1
             for max_ticker in list(max_setups.keys()):
                 setup_info = max_setups[max_ticker]
                 if max_ticker in positions:
