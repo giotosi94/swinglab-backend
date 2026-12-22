@@ -170,7 +170,7 @@ async def telegram_test_chart():
         slot = ladder.get(key) or {}
         if slot.get("price"):
             levels[key] = slot
-    img, poc = render_chart("BSX", bars[-90:], levels)
+    img, poc = render_chart("BSX", bars[-160:], levels, side="long")
     if poc:
         levels["poc"] = poc
     if not img:

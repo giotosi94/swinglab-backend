@@ -1432,24 +1432,49 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
                 "requires_position_setup_match": True,
             }
     rebound = _rebound_quality(data, profiles, bottom, phase, atr)
-    # Boost score se rebound quality è alta
     if rebound["quality"] == "STRONG":
         score = min(100, score + 18)
     elif rebound["quality"] == "GOOD":
         score = min(100, score + 10)
-    # Se rebound STRONG e non c'è hard block, considera strategy_eligible anche con alcuni soft reject
-    if rebound["quality"] == "STRONG" and not phase.get("falling_knife_block") and not phase.get("new_weekly_low"):
-        strategy_eligible = True
+
+    try:
+        from app.services.chart_print import read_chart_structure
+        chart = read_chart_structure(data)
+    except Exception:
+        chart = {}
+    tree_side = (chart.get("volume_tree") or {}).get("side")
+    pattern = chart.get("head_shoulders") or {}
+    supply_overhead = tree_side == "SHORT" or (pattern.get("pattern") == "HS" and pattern.get("broken"))
+    if supply_overhead:
+        reason = "VOLUME_TREE_ABOVE" if tree_side == "SHORT" else "HEAD_AND_SHOULDERS"
+        strategy_rejections.append(reason)
+        strategy_eligible = False
+        trade_ready = False
+        plan = mtf_plan["entry_plan"]
+        if plan.get("status") in ("ARMED", "TRIGGERED", "CONFIRMED_4H", "CONFIRMED_DAILY", "WAIT_RETEST"):
+            plan["status"] = "BLOCKED"
+            plan["order_action"] = "WAIT"
+            plan["weekly_plan_qualified"] = False
+    if pattern.get("pattern") == "IHS" and pattern.get("broken"):
+        score = min(100, score + 12)
+        triggers.append("INVERSE_HEAD_SHOULDERS")
+    if (chart.get("compression") or {}).get("state") == "COMPRESSED":
+        score = min(100, score + 8)
+        triggers.append("GEOMETRIC_COMPRESSION")
+    if tree_side == "LONG":
+        score = min(100, score + 8)
+        triggers.append("VOLUME_TREE_BELOW")
+    rejection_reasons = list(dict.fromkeys(data_rejections + strategy_rejections))
 
     return _native({
-        "status": "OK", "version": "max_structure_v1_5_2", "bars_analyzed": len(data), "price": round(price, 2), "atr14": round(atr, 4), "atr14_pct": round(atr / price * 100, 2) if price > 0 else 0,
+        "status": "OK", "version": "max_structure_v1_6_0", "bars_analyzed": len(data), "price": round(price, 2), "atr14": round(atr, 4), "atr14_pct": round(atr / price * 100, 2) if price > 0 else 0,
         "data_quality": quality, "profiles": profiles, "structural_profiles": structural, "master_poc": structural[0] if structural else None,
         "active_structural_profile": active_structural_profile, "active_structural_event": structural_event, "strategy_type": strategy_type,
         "market_phase": phase, "waiting_state": waiting_state, "active_base": active_base, "structural_base": structural_base,
         "speculative_setup": speculative_setup, "historical_cycle": historical_cycle, "current_management_signal": current_management_signal,
         "weekly_context": mtf_plan["weekly_context"], "daily_confirmation": mtf_plan["daily_confirmation"],
         "execution_4h": mtf_plan["execution_4h"], "entry_plan": mtf_plan["entry_plan"],
-        "compression": compression, "bottom": bottom, "triggers": triggers, "cycle_gate": cycle_gate,
+        "compression": compression, "bottom": bottom, "chart_structure": chart, "triggers": triggers, "cycle_gate": cycle_gate,
         "data_rejection_reasons": data_rejections, "strategy_rejection_reasons": strategy_rejections, "rejection_reasons": rejection_reasons,
         "rebound_quality": rebound,
         "max_score": round(min(100, score), 1), "data_eligible": data_eligible, "strategy_eligible": strategy_eligible, "watch_ready": watch_ready,

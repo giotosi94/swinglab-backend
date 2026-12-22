@@ -1493,7 +1493,7 @@ class AlphaStrategist(BaseAgent):
                     slot = ladder.get(slot_name) or {}
                     if slot.get("price"):
                         levels[slot_name] = slot
-                img, poc = render_chart(c["ticker"], bars[-90:], levels)
+                img, poc = render_chart(c["ticker"], bars[-160:], levels, side="long")
                 if poc:
                     levels["poc"] = poc
                 if not img:

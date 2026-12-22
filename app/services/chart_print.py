@@ -1,28 +1,261 @@
 """
-Telegram chart: candles, volume, and the levels that matter on this name.
-The price scale stays on the candles. Levels outside that range stay in the caption.
+Telegram chart in the TradingView volume-profile style.
+
+The profile sits on the left of the active range, cyan under the POC and
+magenta above it. A compression draws the two converging trendlines.
+Head and shoulders, when present, is traced with its neckline.
+The volume tree (alberello) is the heavy side of that profile:
+under the price for a long, above the price for a short.
 """
 import io
 
+import numpy as np
 
-def render_chart(ticker: str, bars: list, levels: dict):
+
+def _num(bar, *keys):
+    for key in keys:
+        value = bar.get(key)
+        if value is not None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                continue
+    return 0.0
+
+
+def _swings(values, left=3, right=3, mode="high"):
+    points = []
+    count = len(values)
+    for index in range(left, count - right):
+        window = values[index - left:index + right + 1]
+        if mode == "high" and values[index] >= np.max(window) and values[index] > values[index - 1] and values[index] > values[index + 1]:
+            points.append(index)
+        if mode == "low" and values[index] <= np.min(window) and values[index] < values[index - 1] and values[index] < values[index + 1]:
+            points.append(index)
+    return points
+
+
+def _profile(lows, highs, volumes, bins=36):
+    low = float(np.min(lows))
+    high = float(np.max(highs))
+    if not np.isfinite(low) or not np.isfinite(high) or high <= low:
+        return None
+    edges = np.linspace(low, high, bins + 1)
+    bucket = np.zeros(bins, dtype=float)
+    for bar_low, bar_high, volume in zip(lows, highs, volumes):
+        if volume <= 0 or bar_high < bar_low:
+            continue
+        start = int(np.clip(np.searchsorted(edges, bar_low, side="right") - 1, 0, bins - 1))
+        end = int(np.clip(np.searchsorted(edges, bar_high, side="left"), 0, bins - 1))
+        if end < start:
+            end = start
+        bucket[start:end + 1] += volume / (end - start + 1)
+    total = float(bucket.sum())
+    if total <= 0:
+        return None
+    centers = (edges[:-1] + edges[1:]) / 2
+    poc_index = int(np.argmax(bucket))
+    ranked = np.argsort(bucket)[::-1]
+    chosen = []
+    running = 0.0
+    for index in ranked:
+        chosen.append(int(index))
+        running += float(bucket[index])
+        if running >= total * 0.70:
+            break
+    return {
+        "centers": centers,
+        "volumes": bucket,
+        "edges": edges,
+        "total": total,
+        "poc": float(centers[poc_index]),
+        "poc_index": poc_index,
+        "vah": float(centers[max(chosen)]),
+        "val": float(centers[min(chosen)]),
+        "value_indexes": set(chosen),
+        "height": float(edges[1] - edges[0]),
+    }
+
+
+def _line(indexes, values):
+    slope, intercept = np.polyfit(np.asarray(indexes, dtype=float), np.asarray(values, dtype=float), 1)
+    return float(slope), float(intercept)
+
+
+def _compression(highs, lows, closes):
+    count = len(closes)
+    if count < 30:
+        return {"state": "NONE"}
+    start = max(0, count - 120)
+    high_points = [index for index in _swings(highs, 3, 3, "high") if index >= start]
+    low_points = [index for index in _swings(lows, 3, 3, "low") if index >= start]
+    if len(high_points) < 2 or len(low_points) < 2:
+        return {"state": "NONE"}
+    high_points = high_points[-3:]
+    low_points = low_points[-3:]
+    resist_slope, resist_intercept = _line(high_points, highs[high_points])
+    support_slope, support_intercept = _line(low_points, lows[low_points])
+    if resist_slope >= support_slope:
+        return {"state": "NONE"}
+    width_now = (resist_slope * (count - 1) + resist_intercept) - (support_slope * (count - 1) + support_intercept)
+    back = max(start, count - 21)
+    width_then = (resist_slope * back + resist_intercept) - (support_slope * back + support_intercept)
+    price = float(closes[-1])
+    if width_now <= 0 or width_then <= 0 or width_now > width_then * 0.82:
+        return {"state": "NONE"}
+    if price <= 0 or width_now / price > 0.18:
+        return {"state": "NONE"}
+    slope_gap = support_slope - resist_slope
+    apex = (resist_intercept - support_intercept) / slope_gap if slope_gap else None
+    return {
+        "state": "COMPRESSED",
+        "resist_slope": resist_slope,
+        "resist_intercept": resist_intercept,
+        "support_slope": support_slope,
+        "support_intercept": support_intercept,
+        "x0": int(min(high_points[0], low_points[0])),
+        "apex": None if apex is None else round(float(apex), 1),
+        "width_pct": round(width_now / price * 100, 2),
+    }
+
+
+def _head_shoulders(highs, lows, closes):
+    count = len(closes)
+    if count < 40:
+        return {"pattern": None}
+    atr = float(np.mean(highs[-20:] - lows[-20:])) or float(closes[-1]) * 0.02
+    high_points = _swings(highs, 4, 4, "high")
+    low_points = _swings(lows, 4, 4, "low")
+    best = None
+    for left, head, right in zip(high_points, high_points[1:], high_points[2:]):
+        if right < count - 60:
+            continue
+        head_price = float(highs[head])
+        left_price = float(highs[left])
+        right_price = float(highs[right])
+        if head_price < left_price * 1.03 or head_price < right_price * 1.03:
+            continue
+        if abs(left_price - right_price) / head_price > 0.08:
+            continue
+        troughs = [index for index in low_points if left < index < right]
+        if len(troughs) < 2:
+            continue
+        neck_a = max((index for index in troughs if index < head), default=None)
+        neck_b = min((index for index in troughs if index > head), default=None)
+        if neck_a is None or neck_b is None:
+            continue
+        slope, intercept = _line([neck_a, neck_b], [lows[neck_a], lows[neck_b]])
+        neck_now = slope * (count - 1) + intercept
+        broken = float(closes[-1]) < neck_now - atr * 0.25
+        best = {
+            "pattern": "HS",
+            "left": int(left), "head": int(head), "right": int(right),
+            "neck_a": int(neck_a), "neck_b": int(neck_b),
+            "neck_slope": slope, "neck_intercept": intercept,
+            "broken": bool(broken),
+        }
+    for left, head, right in zip(low_points, low_points[1:], low_points[2:]):
+        if right < count - 60:
+            continue
+        head_price = float(lows[head])
+        left_price = float(lows[left])
+        right_price = float(lows[right])
+        if head_price > left_price * 0.97 or head_price > right_price * 0.97:
+            continue
+        if abs(left_price - right_price) / max(left_price, 0.01) > 0.08:
+            continue
+        peaks = [index for index in high_points if left < index < right]
+        if len(peaks) < 2:
+            continue
+        neck_a = max((index for index in peaks if index < head), default=None)
+        neck_b = min((index for index in peaks if index > head), default=None)
+        if neck_a is None or neck_b is None:
+            continue
+        slope, intercept = _line([neck_a, neck_b], [highs[neck_a], highs[neck_b]])
+        neck_now = slope * (count - 1) + intercept
+        broken = float(closes[-1]) > neck_now + atr * 0.25
+        candidate = {
+            "pattern": "IHS",
+            "left": int(left), "head": int(head), "right": int(right),
+            "neck_a": int(neck_a), "neck_b": int(neck_b),
+            "neck_slope": slope, "neck_intercept": intercept,
+            "broken": bool(broken),
+        }
+        if best is None or candidate["right"] >= best["right"]:
+            best = candidate
+    return best or {"pattern": None}
+
+
+def _volume_tree(profile, price):
+    if not profile or price <= 0:
+        return {"side": "NONE"}
+    centers = profile["centers"]
+    volumes = profile["volumes"]
+    below = centers < price
+    above = centers > price
+    below_volume = float(volumes[below].sum())
+    above_volume = float(volumes[above].sum())
+    total = below_volume + above_volume
+    if total <= 0:
+        return {"side": "NONE"}
+
+    def _tapers(mask, upward):
+        chosen = np.where(mask)[0]
+        if len(chosen) < 4:
+            return False
+        half = len(chosen) // 2
+        lower = float(volumes[chosen[:half]].sum())
+        upper = float(volumes[chosen[half:]].sum())
+        return lower > upper * 1.15 if upward else upper > lower * 1.15
+
+    below_share = below_volume / total
+    above_share = above_volume / total
+    taper_up = _tapers(below, True)
+    taper_down = _tapers(above, False)
+    side = "NONE"
+    holds_above = price >= profile["poc"]
+    holds_below = price <= profile["poc"]
+    if below_share >= 0.58 and holds_above and (taper_up or below_share >= 0.70):
+        side = "LONG"
+    elif above_share >= 0.58 and holds_below and (taper_down or above_share >= 0.70):
+        side = "SHORT"
+    return {
+        "side": side,
+        "taper": bool(taper_up if side == "LONG" else taper_down if side == "SHORT" else False),
+        "below_share": round(below_share, 3),
+        "above_share": round(above_share, 3),
+        "poc": round(profile["poc"], 2),
+        "vah": round(profile["vah"], 2),
+        "val": round(profile["val"], 2),
+    }
+
+
+def read_chart_structure(frame):
+    """Structure Max uses to accept or reject a long."""
+    if frame is None or len(frame) < 40:
+        return {"compression": {"state": "NONE"}, "head_shoulders": {"pattern": None}, "volume_tree": {"side": "NONE"}}
+    window = frame.tail(160)
+    highs = window["High"].to_numpy(dtype=float)
+    lows = window["Low"].to_numpy(dtype=float)
+    closes = window["Close"].to_numpy(dtype=float)
+    volumes = np.maximum(window["Volume"].to_numpy(dtype=float), 0)
+    profile = _profile(lows, highs, volumes)
+    return {
+        "compression": _compression(highs, lows, closes),
+        "head_shoulders": _head_shoulders(highs, lows, closes),
+        "volume_tree": _volume_tree(profile, float(closes[-1])),
+    }
+
+
+def render_chart(ticker: str, bars: list, levels: dict, side=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
-    import numpy as np
 
     if not bars or len(bars) < 10:
         return b"", None
-    bars = bars[-140:]
-
-    def _num(bar, *keys):
-        for key in keys:
-            value = bar.get(key)
-            if value is not None:
-                return float(value)
-        return 0.0
-
+    bars = bars[-160:]
     opens = np.array([_num(bar, "open", "o") for bar in bars])
     highs = np.array([_num(bar, "high", "h") for bar in bars])
     lows = np.array([_num(bar, "low", "l") for bar in bars])
@@ -44,59 +277,100 @@ def render_chart(ticker: str, bars: list, levels: dict):
             except (TypeError, ValueError):
                 continue
             label = {"entry": "Entrata", "stop": "Stop"}.get(name, str(name).upper())
-        if value <= 0:
-            continue
-        parsed.append((value, label))
+        if value > 0:
+            parsed.append((value, label))
 
-    look = slice(-70, None)
+    look = slice(-80, None)
     low = float(lows[look].min())
     high = float(highs[look].max())
     for value, _label in parsed:
         if last * 0.82 <= value <= last * 1.35:
             low = min(low, value)
             high = max(high, value)
-    pad = max((high - low) * 0.14, last * 0.01)
+    pad = max((high - low) * 0.16, last * 0.012)
     y_min, y_max = low - pad, high + pad
 
-    fig, (ax, axv) = plt.subplots(
-        2, 1, figsize=(11, 8), dpi=120,
-        gridspec_kw={"height_ratios": [4.2, 1]},
-    )
-    fig.patch.set_facecolor("#0f172a")
-    ax.set_facecolor("#0f172a")
-    axv.set_facecolor("#0f172a")
+    range_start = max(0, count - 80)
+    profile = _profile(lows[range_start:], highs[range_start:], volumes[range_start:])
+    tree = _volume_tree(profile, last)
+    if side in ("long", "short"):
+        forced = "LONG" if side == "long" else "SHORT"
+        if tree.get("side") == "NONE":
+            share = tree.get("below_share" if forced == "LONG" else "above_share") or 0
+            if share >= 0.45:
+                tree = {**tree, "side": forced}
+    compression = _compression(highs, lows, closes)
+    pattern = _head_shoulders(highs, lows, closes)
 
-    price_min = float(min(lows.min(), y_min))
-    price_max = float(max(highs.max(), y_max))
-    if price_max > price_min and volumes.sum() > 0:
-        hist, edges = np.histogram(closes, bins=22, weights=volumes, range=(price_min, price_max))
-        if hist.max() > 0:
-            for index, height in enumerate(hist):
-                center = (edges[index] + edges[index + 1]) / 2
-                if not (y_min <= center <= y_max):
-                    continue
-                width = height / hist.max() * count * 0.18
-                ax.barh(
-                    center, width, height=(edges[1] - edges[0]) * 0.85,
-                    left=0, color="#1e3a5f", alpha=0.55, zorder=0,
-                )
+    fig, (ax, axv) = plt.subplots(
+        2, 1, figsize=(12, 8.2), dpi=120,
+        gridspec_kw={"height_ratios": [4.4, 1]},
+    )
+    fig.patch.set_facecolor("#0b1220")
+    ax.set_facecolor("#0b1220")
+    axv.set_facecolor("#0b1220")
+
+    ax.axvspan(range_start - 0.5, count - 0.5, color="#16324f", alpha=0.28, zorder=0)
+
+    if profile and profile["volumes"].max() > 0:
+        max_width = max(18, (count - range_start) * 0.42)
+        for index, (center, volume) in enumerate(zip(profile["centers"], profile["volumes"])):
+            if not (y_min <= center <= y_max):
+                continue
+            in_value = index in profile["value_indexes"]
+            below_poc = center <= profile["poc"]
+            if below_poc:
+                color = (0.25, 0.85, 0.86, 0.90 if in_value else 0.28)
+            else:
+                color = (0.93, 0.45, 0.78, 0.90 if in_value else 0.28)
+            width = volume / profile["volumes"].max() * max_width
+            tree_side = tree.get("side")
+            on_tree = (tree_side == "LONG" and center < last) or (tree_side == "SHORT" and center > last)
+            if on_tree:
+                width *= 1.12
+            ax.barh(
+                center, width, height=profile["height"] * 0.92,
+                left=range_start, color=color, zorder=1, linewidth=0,
+            )
+        poc_color = "#38bdf8"
+        ax.plot([range_start, count - 1], [profile["poc"], profile["poc"]], color=poc_color, linewidth=1.4, zorder=2)
+        ax.plot([range_start, count - 1], [profile["vah"], profile["vah"]], color="#7dd3fc", linewidth=0.7, linestyle=":", zorder=2)
+        ax.plot([range_start, count - 1], [profile["val"], profile["val"]], color="#7dd3fc", linewidth=0.7, linestyle=":", zorder=2)
+        if tree.get("side") in ("LONG", "SHORT"):
+            label = "ALBERELLO LONG · sotto" if tree["side"] == "LONG" else "ALBERELLO SHORT · sopra"
+            anchor = profile["val"] if tree["side"] == "LONG" else profile["vah"]
+            ax.text(range_start + 1, anchor, label, color="#e2e8f0", fontsize=8, va="bottom" if tree["side"] == "LONG" else "top", zorder=5)
 
     for index in range(count):
-        color = "#22c55e" if closes[index] >= opens[index] else "#ef4444"
-        ax.plot([index, index], [lows[index], highs[index]], color=color, linewidth=0.9, zorder=2)
+        color = "#22c55e" if closes[index] >= opens[index] else "#f43f5e"
+        ax.plot([index, index], [lows[index], highs[index]], color=color, linewidth=0.8, zorder=3)
         body_bottom = min(opens[index], closes[index])
         body_height = abs(closes[index] - opens[index]) or (highs[index] - lows[index]) * 0.04
-        ax.add_patch(Rectangle((index - 0.32, body_bottom), 0.64, body_height, color=color, zorder=3))
+        ax.add_patch(Rectangle((index - 0.30, body_bottom), 0.60, body_height, color=color, zorder=4))
 
-    if count >= 18:
-        window = np.arange(count - 18, count)
-        try:
-            upper = np.polyval(np.polyfit(window, highs[-18:], 1), window)
-            lower = np.polyval(np.polyfit(window, lows[-18:], 1), window)
-            ax.plot(window, upper, color="#f59e0b", linestyle="--", linewidth=1.1, alpha=0.85, zorder=1)
-            ax.plot(window, lower, color="#f59e0b", linestyle="--", linewidth=1.1, alpha=0.85, zorder=1)
-        except Exception:
-            pass
+    if compression.get("state") == "COMPRESSED":
+        x1 = count - 1
+        apex = compression.get("apex")
+        x2 = x1 + 8 if apex is None else min(count + 14, max(x1, apex))
+        xs = np.array([compression["x0"], x2])
+        ax.plot(xs, compression["resist_slope"] * xs + compression["resist_intercept"], color="#fb7185", linewidth=1.5, zorder=5)
+        ax.plot(xs, compression["support_slope"] * xs + compression["support_intercept"], color="#38bdf8", linewidth=1.5, zorder=5)
+        if apex is not None and range_start <= apex <= count + 14:
+            y_apex = compression["resist_slope"] * apex + compression["resist_intercept"]
+            ax.scatter([apex], [y_apex], marker="x", s=46, color="#fda4af", zorder=6)
+
+    if pattern.get("pattern") in ("HS", "IHS"):
+        series = highs if pattern["pattern"] == "HS" else lows
+        xs = [pattern["left"], pattern["head"], pattern["right"]]
+        ax.plot(xs, [series[index] for index in xs], color="#f8fafc", linewidth=1.15, zorder=6)
+        ax.scatter(xs, [series[index] for index in xs], s=18, color="#f8fafc", zorder=6)
+        neck_x = np.array([pattern["neck_a"], count - 1])
+        neck_y = pattern["neck_slope"] * neck_x + pattern["neck_intercept"]
+        ax.plot(neck_x, neck_y, color="#c084fc", linewidth=1.2, linestyle="--", zorder=6)
+        name = "Testa e spalle" if pattern["pattern"] == "HS" else "Testa e spalle inverso"
+        if pattern.get("broken"):
+            name += " rotto"
+        ax.text(pattern["head"], series[pattern["head"]], name, color="#e9d5ff", fontsize=8, ha="center", va="bottom", zorder=6)
 
     palette = {
         "Entrata": "#22c55e", "Entry": "#22c55e", "Stop": "#ef4444",
@@ -117,16 +391,16 @@ def render_chart(ticker: str, bars: list, levels: dict):
         cursor = text_y[-1]
     for (value, label), label_y in zip(visible, text_y):
         color = palette.get(label, "#94a3b8")
-        ax.axhline(value, color=color, linestyle="-" if label in ("Entrata", "Entry") else "--", linewidth=1.0, alpha=0.95, zorder=1)
+        ax.axhline(value, color=color, linestyle="-" if label in ("Entrata", "Entry") else "--", linewidth=0.9, alpha=0.9, zorder=2)
         ax.annotate(
             f"{label}  {value:.2f}  {(value / last - 1) * 100:+.1f}%",
             xy=(count - 1, value),
-            xytext=(count + 1.5, label_y),
+            xytext=(count + 1.2, label_y),
             color=color,
             fontsize=8,
             va="center",
             arrowprops={"arrowstyle": "-", "color": color, "lw": 0.6} if abs(label_y - value) > gap else None,
-            zorder=4,
+            zorder=6,
         )
 
     ax.set_ylim(y_min, y_max)
@@ -137,7 +411,12 @@ def render_chart(ticker: str, bars: list, levels: dict):
     for spine in ax.spines.values():
         spine.set_color("#1e293b")
 
-    axv.bar(range(count), volumes, color="#334155", width=0.7, zorder=2)
+    volume_colors = ["#22c55e" if closes[index] >= opens[index] else "#f43f5e" for index in range(count)]
+    average = np.convolve(volumes, np.ones(20) / 20, mode="same")
+    for index, color in enumerate(volume_colors):
+        if volumes[index] > average[index] * 1.8:
+            volume_colors[index] = "#4ade80" if closes[index] >= opens[index] else "#fb7185"
+    axv.bar(range(count), volumes, color=volume_colors, width=0.72, zorder=2)
     step = max(1, count // 5)
     ticks = list(range(0, count, step))
     axv.set_xticks(ticks)
@@ -147,20 +426,29 @@ def render_chart(ticker: str, bars: list, levels: dict):
     for spine in axv.spines.values():
         spine.set_color("#1e293b")
 
-    peak = float(highs.max())
-    drawdown = (last - peak) / peak * 100 if peak else 0
-    state = "INFERNO" if drawdown < -40 else "DRAWDOWN" if drawdown < -20 else "OK"
-    title_color = "#ef4444" if state == "INFERNO" else "#f59e0b" if state == "DRAWDOWN" else "#f8fafc"
+    notes = []
+    if compression.get("state") == "COMPRESSED":
+        notes.append("compressione")
+    if pattern.get("pattern") == "HS":
+        notes.append("testa e spalle")
+    elif pattern.get("pattern") == "IHS":
+        notes.append("testa e spalle inverso")
+    if tree.get("side") == "LONG":
+        notes.append("alberello sotto")
+    elif tree.get("side") == "SHORT":
+        notes.append("alberello sopra")
     first = str(bars[0].get("date") or "")[:10]
     end = str(bars[-1].get("date") or "")[:10]
-    ax.set_title(f"{ticker}   daily · target weekly   {first}  →  {end}   {state} {drawdown:.0f}%", color=title_color, fontsize=11, loc="left")
+    title = f"{ticker}   daily   {first}  →  {end}"
+    if notes:
+        title += "   ·   " + "  ·  ".join(notes)
+    ax.set_title(title, color="#f8fafc", fontsize=11, loc="left")
 
     fig.tight_layout()
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
-    poc = next((value for value, label in parsed if label == "POC"), None)
-    return buf.getvalue(), poc
+    return buf.getvalue(), (profile["poc"] if profile else None)
 
 
 def build_caption(ticker: str, levels: dict, quality: str, status: str) -> str:
