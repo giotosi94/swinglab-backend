@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 import pickle
 import base64
+import asyncio
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -439,6 +441,7 @@ class TrendPredictor:
     # ------------------------------------------------------------------
 
     async def train(self):
+        self._all_cache = None
         if not HAS_SKLEARN:
             return {"error": "scikit-learn not installed"}
         print("\nTREND MODEL TRAINING")
@@ -570,17 +573,45 @@ class TrendPredictor:
             return {"ticker": ticker, "prediction": None, "status": "error", "error": str(e)}
 
     async def predict_all(self):
+        """Scan the universe once, then serve the same result for 15 minutes.
+
+        The scan is CPU-heavy pandas/numpy work. Without a cache, every desk
+        load blocked the single API worker. Yield every few names so market
+        and positions requests keep flowing while a scan is in progress.
+        """
         if not self.is_trained:
             loaded = await self.load_from_db()
             if not loaded:
                 return []
+        now = time.monotonic()
+        cached = getattr(self, "_all_cache", None)
+        if cached and (now - cached[0]) < 900:
+            return cached[1]
+        lock = getattr(self, "_all_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._all_lock = lock
+        async with lock:
+            now = time.monotonic()
+            cached = getattr(self, "_all_cache", None)
+            if cached and (now - cached[0]) < 900:
+                return cached[1]
+            results = await self._scan_trends()
+            self._all_cache = (time.monotonic(), results)
+            return results
+
+    async def _scan_trends(self):
         db = get_db()
         results = []
         cursor = db.stock_bars.find(
             {},
             {"ticker": 1, "bars": {"$slice": -PREDICT_BARS}},
         )
+        seen = 0
         async for stock in cursor:
+            seen += 1
+            if seen % 4 == 0:
+                await asyncio.sleep(0)
             ticker = stock.get("ticker", "")
             bars = stock.get("bars", [])
             df = self._bars_to_df(bars)

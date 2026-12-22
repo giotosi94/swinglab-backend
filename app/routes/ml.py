@@ -5,11 +5,17 @@ v3.0 — Model versioning endpoints + cron-ready weekly retrain
 """
 
 from fastapi import APIRouter, Query
+import asyncio
+import time
 from app.db.mongodb import get_db
 from app.ml.model import ml_model
 from app.ml.trend_model import trend_predictor
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
+
+_PREDICT_ALL_CACHE = {"ts": 0.0, "payload": None}
+_PREDICT_ALL_LOCK = asyncio.Lock()
+_PREDICT_ALL_TTL = 600
 
 
 @router.get("/status")
@@ -38,22 +44,34 @@ async def ml_predict_ticker(ticker: str):
 
 @router.get("/predict/all")
 async def ml_predict_all():
-    db = get_db()
-    assets = await db.assets.find({}).to_list(length=250)
-    if not assets:
-        return {"error": "No assets found"}
-    ps = await db.auto_trader.find_one({"_id": "alpaca_state"})
-    market_context = ps.get("market", {}) if ps else {}
-    predictions = await ml_model.predict_batch(assets, market_context)
-    sorted_preds = sorted(
-        [{"ticker": k, **v} for k, v in predictions.items() if v.get("ml_score") is not None],
-        key=lambda x: x["ml_score"], reverse=True,
-    )
-    return {
-        "total": len(sorted_preds),
-        "top_20": sorted_preds[:20],
-        "model_status": await ml_model.get_status(),
-    }
+    now = time.monotonic()
+    cached = _PREDICT_ALL_CACHE["payload"]
+    if cached is not None and now - _PREDICT_ALL_CACHE["ts"] < _PREDICT_ALL_TTL:
+        return cached
+    async with _PREDICT_ALL_LOCK:
+        now = time.monotonic()
+        cached = _PREDICT_ALL_CACHE["payload"]
+        if cached is not None and now - _PREDICT_ALL_CACHE["ts"] < _PREDICT_ALL_TTL:
+            return cached
+        db = get_db()
+        assets = await db.assets.find({}).to_list(length=250)
+        if not assets:
+            return {"error": "No assets found"}
+        ps = await db.auto_trader.find_one({"_id": "alpaca_state"})
+        market_context = ps.get("market", {}) if ps else {}
+        predictions = await ml_model.predict_batch(assets, market_context)
+        sorted_preds = sorted(
+            [{"ticker": k, **v} for k, v in predictions.items() if v.get("ml_score") is not None],
+            key=lambda x: x["ml_score"], reverse=True,
+        )
+        payload = {
+            "total": len(sorted_preds),
+            "top_20": sorted_preds[:20],
+            "model_status": await ml_model.get_status(),
+        }
+        _PREDICT_ALL_CACHE["payload"] = payload
+        _PREDICT_ALL_CACHE["ts"] = time.monotonic()
+        return payload
 
 
 @router.get("/trend/status")
