@@ -230,7 +230,23 @@ def _volume_tree(profile, price):
     }
 
 
-def read_chart_structure(frame):
+def _decline_origin(highs, lows, closes):
+    """Start of the move whose volume is the master POC: the ATH if price is
+    still in that drawdown, otherwise the high that opened the last decline."""
+    count = len(closes)
+    if count < 20:
+        return 0
+    peak = int(np.argmax(highs))
+    peak_price = float(highs[peak])
+    last = float(closes[-1])
+    if peak < count - 8 and peak_price > 0 and last <= peak_price * 0.90:
+        return peak
+    for index in range(count - 15, 6, -1):
+        if highs[index] < np.max(highs[max(0, index - 6):index + 7]):
+            continue
+        if float(np.min(lows[index:])) <= float(highs[index]) * 0.88:
+            return index
+    return peak if peak < count - 8 else 0
     """Structure Max uses to accept or reject a long."""
     if frame is None or len(frame) < 40:
         return {"compression": {"state": "NONE"}, "head_shoulders": {"pattern": None}, "volume_tree": {"side": "NONE"}}
@@ -255,7 +271,7 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
 
     if not bars or len(bars) < 10:
         return b"", None
-    bars = bars[-160:]
+    bars = bars[-420:]
     opens = np.array([_num(bar, "open", "o") for bar in bars])
     highs = np.array([_num(bar, "high", "h") for bar in bars])
     lows = np.array([_num(bar, "low", "l") for bar in bars])
@@ -280,25 +296,25 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
         if value > 0:
             parsed.append((value, label))
 
-    look = slice(-80, None)
-    low = float(lows[look].min())
-    high = float(highs[look].max())
+    look_low = float(lows.min())
+    look_high = float(highs.max())
     for value, _label in parsed:
-        if last * 0.82 <= value <= last * 1.35:
-            low = min(low, value)
-            high = max(high, value)
-    pad = max((high - low) * 0.16, last * 0.012)
-    y_min, y_max = low - pad, high + pad
+        if value > 0:
+            look_low = min(look_low, value)
+            look_high = max(look_high, value)
+    pad = max((look_high - look_low) * 0.08, last * 0.012)
+    y_min, y_max = look_low - pad, look_high + pad
 
-    range_start = max(0, count - 80)
-    profile = _profile(lows[range_start:], highs[range_start:], volumes[range_start:])
-    tree = _volume_tree(profile, last)
-    if side in ("long", "short"):
-        forced = "LONG" if side == "long" else "SHORT"
-        if tree.get("side") == "NONE":
-            share = tree.get("below_share" if forced == "LONG" else "above_share") or 0
-            if share >= 0.45:
-                tree = {**tree, "side": forced}
+    origin = _decline_origin(highs, lows, closes)
+    trough = origin + int(np.argmin(lows[origin:]))
+    profile = _profile(lows[origin:], highs[origin:], volumes[origin:], bins=48)
+    base_profile = _profile(lows[trough:], highs[trough:], volumes[trough:], bins=36) if count - trough >= 12 else None
+    shifted = bool(
+        profile and base_profile
+        and base_profile["poc"] >= profile["poc"] * 1.012
+        and base_profile["poc"] > float(lows[trough])
+    )
+
     compression = _compression(highs, lows, closes)
     pattern = _head_shoulders(highs, lows, closes)
 
@@ -310,43 +326,36 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
     ax.set_facecolor("#0b1220")
     axv.set_facecolor("#0b1220")
 
-    ax.axvspan(range_start - 0.5, count - 0.5, color="#16324f", alpha=0.28, zorder=0)
+    ax.axvspan(origin - 0.5, count - 0.5, color="#16324f", alpha=0.28, zorder=0)
 
     if profile and profile["volumes"].max() > 0:
-        max_width = max(18, (count - range_start) * 0.42)
+        max_width = max(16, (count - origin) * 0.36)
         for index, (center, volume) in enumerate(zip(profile["centers"], profile["volumes"])):
-            if not (y_min <= center <= y_max):
+            if not (y_min <= center <= y_max) or volume <= 0:
                 continue
             in_value = index in profile["value_indexes"]
-            below_poc = center <= profile["poc"]
-            if below_poc:
-                color = (0.25, 0.85, 0.86, 0.90 if in_value else 0.28)
+            if center <= profile["poc"]:
+                color = (0.25, 0.85, 0.86, 0.88 if in_value else 0.30)
             else:
-                color = (0.93, 0.45, 0.78, 0.90 if in_value else 0.28)
+                color = (0.93, 0.45, 0.78, 0.88 if in_value else 0.30)
             width = volume / profile["volumes"].max() * max_width
-            tree_side = tree.get("side")
-            on_tree = (tree_side == "LONG" and center < last) or (tree_side == "SHORT" and center > last)
-            if on_tree:
-                width *= 1.12
             ax.barh(
                 center, width, height=profile["height"] * 0.92,
-                left=range_start, color=color, zorder=1, linewidth=0,
+                left=origin, color=color, zorder=1, linewidth=0,
             )
-        poc_color = "#38bdf8"
-        ax.plot([range_start, count - 1], [profile["poc"], profile["poc"]], color=poc_color, linewidth=1.4, zorder=2)
-        ax.plot([range_start, count - 1], [profile["vah"], profile["vah"]], color="#7dd3fc", linewidth=0.7, linestyle=":", zorder=2)
-        ax.plot([range_start, count - 1], [profile["val"], profile["val"]], color="#7dd3fc", linewidth=0.7, linestyle=":", zorder=2)
-        if tree.get("side") in ("LONG", "SHORT"):
-            label = "ALBERELLO LONG · sotto" if tree["side"] == "LONG" else "ALBERELLO SHORT · sopra"
-            anchor = profile["val"] if tree["side"] == "LONG" else profile["vah"]
-            ax.text(range_start + 1, anchor, label, color="#e2e8f0", fontsize=8, va="bottom" if tree["side"] == "LONG" else "top", zorder=5)
+        ax.plot([origin, count - 1], [profile["poc"], profile["poc"]], color="#38bdf8", linewidth=1.6, zorder=2)
+        ax.text(origin + 1, profile["poc"], f"POC maestro  {profile['poc']:.2f}", color="#e0f2fe", fontsize=8, va="bottom", zorder=6)
+        if shifted:
+            ax.plot([trough, count - 1], [base_profile["poc"], base_profile["poc"]], color="#fbbf24", linewidth=1.3, zorder=2)
+            ax.text(trough + 1, base_profile["poc"], f"POC shift  {base_profile['poc']:.2f}", color="#fde68a", fontsize=8, va="bottom", zorder=6)
 
     for index in range(count):
         color = "#22c55e" if closes[index] >= opens[index] else "#f43f5e"
         ax.plot([index, index], [lows[index], highs[index]], color=color, linewidth=0.8, zorder=3)
         body_bottom = min(opens[index], closes[index])
         body_height = abs(closes[index] - opens[index]) or (highs[index] - lows[index]) * 0.04
-        ax.add_patch(Rectangle((index - 0.30, body_bottom), 0.60, body_height, color=color, zorder=4))
+        half = 0.28 if count > 220 else 0.34
+        ax.add_patch(Rectangle((index - half, body_bottom), half * 2, body_height, color=color, zorder=4))
 
     if compression.get("state") == "COMPRESSED":
         x1 = count - 1
@@ -355,7 +364,7 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
         xs = np.array([compression["x0"], x2])
         ax.plot(xs, compression["resist_slope"] * xs + compression["resist_intercept"], color="#fb7185", linewidth=1.5, zorder=5)
         ax.plot(xs, compression["support_slope"] * xs + compression["support_intercept"], color="#38bdf8", linewidth=1.5, zorder=5)
-        if apex is not None and range_start <= apex <= count + 14:
+        if apex is not None and origin <= apex <= count + 14:
             y_apex = compression["resist_slope"] * apex + compression["resist_intercept"]
             ax.scatter([apex], [y_apex], marker="x", s=46, color="#fda4af", zorder=6)
 
@@ -426,17 +435,15 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
     for spine in axv.spines.values():
         spine.set_color("#1e293b")
 
-    notes = []
+    notes = ["POC maestro"]
+    if shifted:
+        notes.append("POC shift")
     if compression.get("state") == "COMPRESSED":
         notes.append("compressione")
     if pattern.get("pattern") == "HS":
         notes.append("testa e spalle")
     elif pattern.get("pattern") == "IHS":
         notes.append("testa e spalle inverso")
-    if tree.get("side") == "LONG":
-        notes.append("alberello sotto")
-    elif tree.get("side") == "SHORT":
-        notes.append("alberello sopra")
     first = str(bars[0].get("date") or "")[:10]
     end = str(bars[-1].get("date") or "")[:10]
     title = f"{ticker}   daily   {first}  →  {end}"

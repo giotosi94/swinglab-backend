@@ -161,6 +161,63 @@ def scale_levels(entry: float, target: float = 0, buy: dict = None, current: flo
     return out
 
 
+def _cluster(levels, pct=0.035):
+    groups = []
+    for level in sorted(level for level in levels if level and level > 0):
+        if groups and (level - groups[-1][-1]) / level <= pct:
+            groups[-1].append(level)
+        else:
+            groups.append([level])
+    return [sum(group) / len(group) for group in groups]
+
+
+def _long_swing_targets(highs, lows, volumes, price):
+    """First target is the prior high you can see. The next one exists only if a
+    real shelf or an old POC is in the way. ATH is always a target. One Fibonacci
+    slice is left beyond ATH for new highs."""
+    span = 4
+    swings = []
+    for index in range(span, len(highs) - span):
+        if highs[index] >= max(highs[index - span:index + span + 1]) and highs[index] > price * 1.02:
+            swings.append(highs[index])
+    shelves = [level for level in _cluster(swings) if level > price * 1.02]
+    ordered = []
+    if shelves:
+        ordered.append((round(shelves[0], 2), "Massimi precedenti"))
+    poc, nodes = _profile(highs, lows, volumes)
+    candidates = []
+    for level in [poc] + list(nodes):
+        if not level or level <= price * 1.04:
+            continue
+        if any(abs(level - have) / level < 0.03 for have, _label in ordered):
+            continue
+        label = "Vecchio POC" if poc and abs(level - poc) / max(poc, 0.01) < 0.012 else "Resistenza"
+        candidates.append((level, label))
+    if len(shelves) > 1 and all(abs(shelves[1] - have) / shelves[1] >= 0.03 for have, _label in ordered):
+        candidates.append((shelves[1], "Massimi precedenti"))
+    candidates.sort(key=lambda item: item[0])
+    if candidates:
+        level, label = candidates[0]
+        ordered.append((round(level, 2), label))
+    ath = max(highs) if highs else 0
+    peak_index = highs.index(ath) if highs else 0
+    leg_low = min(lows[peak_index:]) if lows and peak_index < len(lows) else (min(lows) if lows else 0)
+    if ath > price * 1.03:
+        if any(abs(ath - have) / ath <= 0.025 for have, _label in ordered):
+            ordered = [
+                (round(ath, 2) if abs(have - ath) / ath <= 0.025 else have,
+                 "ATH" if abs(have - ath) / ath <= 0.025 else label)
+                for have, label in ordered
+            ]
+        else:
+            ordered.append((round(ath, 2), "ATH"))
+    if ath > price and leg_low and ath > leg_low:
+        extension = _fib_extensions(leg_low, ath, "long")["1272"]
+        if extension > ath * 1.01:
+            ordered.append((extension, "Fettina nuovi massimi"))
+    return ordered[:4]
+
+
 def structural_ladder(bars, price: float = 0, entry: float = 0, side: str = "long") -> dict:
     """
     Targets for this chart, at this price.
@@ -174,6 +231,25 @@ def structural_ladder(bars, price: float = 0, entry: float = 0, side: str = "lon
     side = "short" if str(side).lower() == "short" else "long"
     if len(rows) < 30 or current <= 0:
         return {"source": "none", "t1": {}, "t2": {}, "t3": {}, "side": side}
+    if side == "long":
+        highs = [row["h"] for row in rows]
+        lows = [row["l"] for row in rows]
+        volumes = [row["v"] for row in rows]
+        ordered = _long_swing_targets(highs, lows, volumes, current)
+        sizes = {
+            "Massimi precedenti": 40,
+            "Vecchio POC": 30,
+            "Resistenza": 30,
+            "ATH": 20,
+            "Fettina nuovi massimi": 10,
+        }
+        keys = ("t1", "t2", "t3", "moon")
+        slots = {"source": "structure", "side": side, "highs": round(max(highs), 2) if highs else 0}
+        for index, (level, label) in enumerate(ordered):
+            slots[keys[index]] = _slot(level, entry, current, sizes.get(label, 20), label, side)
+        for key in ("t1", "t2", "t3"):
+            slots.setdefault(key, {})
+        return slots
     weekly = _weekly(rows)
     frame = weekly if len(weekly) >= 26 else rows
     highs = [row["h"] for row in frame]

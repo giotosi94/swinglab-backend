@@ -144,6 +144,11 @@ async def telegram_webhook(payload: dict):
     return {"ok": True}
 
 
+@router.get("/chart-version")
+async def chart_version():
+    return {"chart": "decline_v2"}
+
+
 @router.api_route("/test-chart", methods=["GET", "POST"])
 async def telegram_test_chart():
     """Send a sample strategy chart to Telegram."""
@@ -170,7 +175,7 @@ async def telegram_test_chart():
         slot = ladder.get(key) or {}
         if slot.get("price"):
             levels[key] = slot
-    img, poc = render_chart("BSX", bars[-160:], levels, side="long")
+    img, poc = render_chart("BSX", bars, levels, side="long")
     if poc:
         levels["poc"] = poc
     if not img:

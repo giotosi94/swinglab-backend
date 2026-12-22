@@ -1243,6 +1243,102 @@ def _rebound_quality(df, profiles, bottom, phase, atr):
     }
 
 
+def _decline_reversal(df, atr):
+    """The only long Max sends: the decline has stopped, volume built a base,
+    the POC shifted up, and a breakout candle says the stock has left."""
+    if df is None or len(df) < 80 or atr <= 0:
+        return {"ready": False, "missing": ["DECLINE_TOO_SHORT"]}
+    window = df.tail(420).reset_index(drop=True)
+    highs = window["High"].to_numpy(dtype=float)
+    lows = window["Low"].to_numpy(dtype=float)
+    closes = window["Close"].to_numpy(dtype=float)
+    opens = window["Open"].to_numpy(dtype=float)
+    volumes = np.maximum(window["Volume"].to_numpy(dtype=float), 0.0)
+    count = len(window)
+    peak = int(np.argmax(highs))
+    last = float(closes[-1])
+    if peak < count - 8 and last <= float(highs[peak]) * 0.90:
+        origin = peak
+    else:
+        origin = 0
+        for index in range(count - 15, 6, -1):
+            if highs[index] < np.max(highs[max(0, index - 6):index + 7]):
+                continue
+            if float(np.min(lows[index:])) <= float(highs[index]) * 0.88:
+                origin = index
+                break
+        if origin == 0 and peak < count - 8:
+            origin = peak
+    trough = origin + int(np.argmin(lows[origin:]))
+    trough_price = float(lows[trough])
+    peak_price = float(highs[origin])
+    drawdown = (peak_price - trough_price) / peak_price if peak_price > 0 else 0.0
+    stopped = trough <= count - 8 and float(np.min(lows[-8:])) >= trough_price * 0.994
+    momentum = (
+        last > float(closes[-6])
+        and last >= trough_price + atr * 0.4
+        and last >= float(pd.Series(closes).ewm(span=10, adjust=False).mean().iloc[-1])
+    )
+    base = window.iloc[trough:max(trough + 1, count - 3)]
+    accumulation = False
+    if len(base) >= 10 and drawdown >= 0.12:
+        span = float(base["High"].max()) - float(base["Low"].min())
+        zone = float(base["Low"].min()) + span * 0.40
+        traded = float(base["Volume"].sum())
+        at_lows = float(base.loc[base["Low"] <= zone, "Volume"].sum()) if traded else 0.0
+        accumulation = traded > 0 and at_lows >= traded * 0.28
+    recent = window.iloc[max(trough, count - 25):]
+    prior = window.iloc[max(origin, trough - 40):trough]
+    poc_recent = (_volume_profile(recent, bins=32) or {}).get("poc") or 0
+    poc_prior = (_volume_profile(prior, bins=32) or {}).get("poc") or 0 if len(prior) >= 12 else 0
+    poc_shift = poc_recent > 0 and poc_prior > 0 and poc_recent >= poc_prior * 1.01 and poc_recent >= trough_price
+    shelf_end = max(trough + 1, count - 10)
+    shelf = float(np.max(highs[trough:shelf_end])) if shelf_end > trough else trough_price
+    average = float(np.mean(volumes[-20:])) or 1.0
+    breakout = False
+    for index in range(max(trough + 3, count - 10), count):
+        candle_range = float(highs[index] - lows[index])
+        if (
+            closes[index] > opens[index]
+            and closes[index] > shelf
+            and candle_range >= atr * 0.9
+            and closes[index] >= lows[index] + candle_range * 0.65
+            and volumes[index] >= average * 1.2
+        ):
+            breakout = True
+            break
+    holding = last >= shelf * 0.99
+    missing = []
+    if drawdown < 0.12:
+        missing.append("NO_DRAWDOWN")
+    if not stopped:
+        missing.append("PRICE_NOT_STOPPED")
+    if not momentum:
+        missing.append("NO_MOMENTUM_CHANGE")
+    if not accumulation:
+        missing.append("NO_VOLUME_BASE")
+    if not poc_shift:
+        missing.append("NO_POC_SHIFT")
+    if not (breakout and holding):
+        missing.append("NO_BREAKOUT_CANDLE")
+    master = _volume_profile(window.iloc[origin:], bins=48) or {}
+    return {
+        "ready": not missing,
+        "missing": missing,
+        "drawdown_pct": round(drawdown * 100, 1),
+        "peak": round(peak_price, 2),
+        "trough": round(trough_price, 2),
+        "master_poc": master.get("poc"),
+        "poc_now": round(float(poc_recent), 2) if poc_recent else None,
+        "poc_before": round(float(poc_prior), 2) if poc_prior else None,
+        "stopped": bool(stopped),
+        "momentum_change": bool(momentum),
+        "accumulation": bool(accumulation),
+        "poc_shift": bool(poc_shift),
+        "breakout_candle": bool(breakout and holding),
+    }
+
+
 def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
     if df is None or len(df) < 140:
         return {"status": "INSUFFICIENT_DATA", "bars": 0 if df is None else len(df), "data_eligible": False, "strategy_eligible": False, "trade_ready": False}
@@ -1444,10 +1540,8 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
         chart = {}
     tree_side = (chart.get("volume_tree") or {}).get("side")
     pattern = chart.get("head_shoulders") or {}
-    supply_overhead = tree_side == "SHORT" or (pattern.get("pattern") == "HS" and pattern.get("broken"))
-    if supply_overhead:
-        reason = "VOLUME_TREE_ABOVE" if tree_side == "SHORT" else "HEAD_AND_SHOULDERS"
-        strategy_rejections.append(reason)
+    if pattern.get("pattern") == "HS" and pattern.get("broken"):
+        strategy_rejections.append("HEAD_AND_SHOULDERS")
         strategy_eligible = False
         trade_ready = False
         plan = mtf_plan["entry_plan"]
@@ -1455,7 +1549,22 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
             plan["status"] = "BLOCKED"
             plan["order_action"] = "WAIT"
             plan["weekly_plan_qualified"] = False
-    if pattern.get("pattern") == "IHS" and pattern.get("broken"):
+    try:
+        decline = _decline_reversal(data, atr)
+    except Exception:
+        decline = {"ready": False, "missing": ["DECLINE_UNREADABLE"]}
+    if not decline.get("ready"):
+        for reason in decline.get("missing") or ["DECLINE_SEQUENCE"]:
+            if reason not in strategy_rejections:
+                strategy_rejections.append(reason)
+        strategy_eligible = False
+        trade_ready = False
+        plan = mtf_plan["entry_plan"]
+        if plan.get("status") in ("ARMED", "TRIGGERED", "CONFIRMED_4H", "CONFIRMED_DAILY", "WAIT_RETEST"):
+            plan["status"] = "DETECTED"
+            plan["order_action"] = "WAIT"
+            plan["weekly_plan_qualified"] = False
+    if pattern.get("pattern") == "IHS" and pattern.get("broken") and decline.get("ready"):
         score = min(100, score + 12)
         triggers.append("INVERSE_HEAD_SHOULDERS")
     if (chart.get("compression") or {}).get("state") == "COMPRESSED":
@@ -1467,14 +1576,14 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
     rejection_reasons = list(dict.fromkeys(data_rejections + strategy_rejections))
 
     return _native({
-        "status": "OK", "version": "max_structure_v1_6_0", "bars_analyzed": len(data), "price": round(price, 2), "atr14": round(atr, 4), "atr14_pct": round(atr / price * 100, 2) if price > 0 else 0,
+        "status": "OK", "version": "max_structure_v1_7_0", "bars_analyzed": len(data), "price": round(price, 2), "atr14": round(atr, 4), "atr14_pct": round(atr / price * 100, 2) if price > 0 else 0,
         "data_quality": quality, "profiles": profiles, "structural_profiles": structural, "master_poc": structural[0] if structural else None,
         "active_structural_profile": active_structural_profile, "active_structural_event": structural_event, "strategy_type": strategy_type,
         "market_phase": phase, "waiting_state": waiting_state, "active_base": active_base, "structural_base": structural_base,
         "speculative_setup": speculative_setup, "historical_cycle": historical_cycle, "current_management_signal": current_management_signal,
         "weekly_context": mtf_plan["weekly_context"], "daily_confirmation": mtf_plan["daily_confirmation"],
         "execution_4h": mtf_plan["execution_4h"], "entry_plan": mtf_plan["entry_plan"],
-        "compression": compression, "bottom": bottom, "chart_structure": chart, "triggers": triggers, "cycle_gate": cycle_gate,
+        "compression": compression, "bottom": bottom, "chart_structure": chart, "decline_reversal": decline, "triggers": triggers, "cycle_gate": cycle_gate,
         "data_rejection_reasons": data_rejections, "strategy_rejection_reasons": strategy_rejections, "rejection_reasons": rejection_reasons,
         "rebound_quality": rebound,
         "max_score": round(min(100, score), 1), "data_eligible": data_eligible, "strategy_eligible": strategy_eligible, "watch_ready": watch_ready,
