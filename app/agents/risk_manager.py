@@ -37,7 +37,7 @@ class RiskManager(BaseAgent):
             "kelly_enabled": True,
             "kelly_min_trades": 20,
             "kelly_fractional_factor": 0.25,
-            "max_live_enabled": False,
+            "max_live_enabled": True,
             "max_live_slots": 6,
             "max_min_risk_reward": 1.0,
             "trend_live_enabled": False,
@@ -172,7 +172,7 @@ class RiskManager(BaseAgent):
         kelly_multiplier = float(kelly.get("combined", 1.0))
 
         db = get_db()
-        max_live_enabled = bool(params.get("max_live_enabled", False))
+        max_live_enabled = bool(params.get("max_live_enabled", True))
         max_live_slots = int(params.get("max_live_slots", 6)) if max_live_enabled else 0
         trend_live_enabled = bool(params.get("trend_live_enabled", False))
         trend_live_slots = int(params.get("trend_live_slots", 4)) if trend_live_enabled else 0

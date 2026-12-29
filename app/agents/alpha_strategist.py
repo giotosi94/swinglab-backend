@@ -186,7 +186,7 @@ class AlphaStrategist(BaseAgent):
             # gli acquisti: la leadership del MacroAnalyst e' piu' aggiornata
             # e guarda il mercato, non solo lo storico dei nostri trade.
             "weak_sector_penalty_enabled": False,
-            "max_live_enabled": False,
+            "max_live_enabled": True,
             "short_enabled": True,
             "short_slots": 2,
             "short_max_notional": 5000,
@@ -1037,7 +1037,7 @@ class AlphaStrategist(BaseAgent):
 
     def _build_max_live_candidates(self, shadow_assets: list, assets_map: dict,
                                    open_tickers: list, market_ctx: dict, params: dict) -> list:
-        if not params.get("max_live_enabled", False):
+        if not params.get("max_live_enabled", True):
             return []
         if market_ctx.get("market_regime") == "CRASH":
             return []
@@ -2116,7 +2116,7 @@ class AlphaStrategist(BaseAgent):
             "candidates": [c["ticker"] for c in trend_live_candidates],
         }
         summary["max_live"] = {
-            "enabled": bool(params.get("max_live_enabled", False)),
+            "enabled": bool(params.get("max_live_enabled", True)),
             "candidates": [c["ticker"] for c in max_live_candidates],
         }
         return {

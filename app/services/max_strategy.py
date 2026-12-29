@@ -1589,5 +1589,5 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
         "max_score": round(min(100, score), 1), "data_eligible": data_eligible, "strategy_eligible": strategy_eligible, "watch_ready": watch_ready,
         "tranche_1_ready": tranche_1_ready, "tranche_2_ready": tranche_2_ready, "tranche_3_ready": tranche_3_ready,
         "planned_tranche_pct": planned_tranche_pct, "entry_trigger": entry_trigger, "trade_ready": trade_ready,
-        "live_eligible": strategy_eligible, "live_entry_enabled": False,
+        "live_eligible": strategy_eligible, "live_entry_enabled": True,
     })
