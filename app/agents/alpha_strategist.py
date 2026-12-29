@@ -72,14 +72,11 @@ def _right_base(asset):
     master = float(decline.get("master_poc") or 0)
     price = float(asset.get("price") or 0)
     peak = float(decline.get("peak") or 0)
-    drawdown = float(decline.get("drawdown_pct") or 0)
     reasons = (asset.get("max_strategy") or {}).get("rejection_reasons") or []
     upper_block = bool(((asset.get("max_strategy") or {}).get("cycle_gate") or {}).get("upper_block"))
     if master <= 0 or price < master:
         return False
     if upper_block or "CYCLE_UPPER_EXTENDED" in reasons:
-        return False
-    if drawdown < 35:
         return False
     if peak > 0 and price >= peak * 0.85:
         return False
