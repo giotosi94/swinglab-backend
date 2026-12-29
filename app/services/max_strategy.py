@@ -184,8 +184,8 @@ DEFAULT_CYCLE_GATES = {
 LIVE_MAX_POLICY = "max_cycle_paper_v1"
 LIVE_CYCLE_GATES = {
     **DEFAULT_CYCLE_GATES,
-    # Block only the upper third of the long range. 40 cut the middle, where a finished base still lives.
-    "upper_position_pct": 66.0,
+    # Block only when price is already near the highs, not for sitting in the middle of the range.
+    "near_high_pct": 10.0,
     "apply_upper_block": True,
     "allow_rounding_exemption": False,
     "min_headroom_atr": 0.0,
@@ -225,11 +225,16 @@ def _cycle_gates(cycle, structural_base, settings):
     position = _safe_float((cycle or {}).get("position_pct"), 50.0)
     prior_advance = _safe_float((cycle or {}).get("prior_advance_pct"), 0.0)
     decline = _safe_float((cycle or {}).get("decline_high_to_low_pct"), 0.0)
-    upper_extended = bool(
-        usable
-        and position > settings["upper_position_pct"]
-        and prior_advance >= settings["upper_prior_advance_pct"]
-    )
+    from_high = _safe_float((cycle or {}).get("drawdown_from_high_pct"), -100.0)
+    near_high = _safe_float(settings.get("near_high_pct"))
+    if near_high > 0:
+        upper_extended = bool(usable and from_high >= -near_high)
+    else:
+        upper_extended = bool(
+            usable
+            and position > settings["upper_position_pct"]
+            and prior_advance >= settings["upper_prior_advance_pct"]
+        )
     deep_base = bool(
         usable
         and position <= settings["deep_position_pct"]
