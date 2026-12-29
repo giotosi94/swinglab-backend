@@ -212,16 +212,16 @@ class AlphaStrategist(BaseAgent):
             "weak_sector_penalty_enabled": False,
             "max_live_enabled": True,
             "short_enabled": True,
-            "short_slots": 2,
+            "short_slots": 4,
             "short_max_notional": 5000,
             "short_min_rsi": 55,
-            "max_live_slots": 6,
+            "max_live_slots": 8,
             "max_stop_cap_pct": 8.0,
             "max_target_atr_mult": 4.0,
             "trend_live_enabled": False,
-            "trend_live_slots": 4,
+            "trend_live_slots": 8,
             "leadership_live_enabled": True,
-            "leadership_live_slots": 4,
+            "leadership_live_slots": 8,
             "trend_max_from_high_pct": 10.0,
             "trend_max_rsi": 80.0,
             "trend_rs_lookback": 126,  # se ML dice WIN score <30% + in perdita → sell
@@ -1374,9 +1374,25 @@ class AlphaStrategist(BaseAgent):
         rows.sort(key=lambda row: -row["trend_rs_excess_pct"])
         return rows[: int(params.get("trend_live_slots", 4)) * 2]
 
+    async def _raise_slot_caps(self, params: dict) -> dict:
+        floors = {
+            "max_live_slots": 8,
+            "trend_live_slots": 8,
+            "short_slots": 4,
+            "leadership_live_slots": 8,
+        }
+        changed = False
+        for key, floor in floors.items():
+            if int(params.get(key, 0) or 0) < floor:
+                params[key] = floor
+                changed = True
+        if changed:
+            await self.save_params(params, reason="raise_slot_caps")
+        return params
+
     async def analyze(self, context: dict) -> dict:
         db = get_db()
-        params = await self.get_params()
+        params = await self._raise_slot_caps(await self.get_params())
         market_ctx = context.get("market_context", {})
         positions = context.get("positions", [])
 

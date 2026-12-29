@@ -14,7 +14,7 @@ class RiskManager(BaseAgent):
         return {
             "risk_pct_per_trade": 2.0,
             "max_position_pct": 20.0,
-            "max_positions": 5,
+            "max_positions": 18,
             "max_per_sector": 2,
             "position_sizing_mode": "notional",
             "position_size_pct": 20.0,
@@ -38,14 +38,14 @@ class RiskManager(BaseAgent):
             "kelly_min_trades": 20,
             "kelly_fractional_factor": 0.25,
             "max_live_enabled": True,
-            "max_live_slots": 6,
+            "max_live_slots": 8,
             "max_min_risk_reward": 1.0,
             "trend_live_enabled": False,
-            "trend_live_slots": 4,
+            "trend_live_slots": 8,
             "trend_min_risk_reward": 0.0,
             "max_metals_pct": 10.0,
             "short_enabled": True,
-            "short_slots": 2,
+            "short_slots": 4,
             "short_max_pct": 5.0,
             "metals_enabled": True,
         }
@@ -148,8 +148,25 @@ class RiskManager(BaseAgent):
                 "stop_loss_pct": round(stop_loss_pct, 2),
                 "pct_of_equity": round((notional_usd / equity) * 100, 2) if equity > 0 else 0}
 
+    async def _raise_slot_caps(self, params: dict) -> dict:
+        """Lift the old live caps. A saved param beats the code default, so this is the raise."""
+        floors = {
+            "max_positions": 18,
+            "max_live_slots": 8,
+            "trend_live_slots": 8,
+            "short_slots": 4,
+        }
+        changed = False
+        for key, floor in floors.items():
+            if int(params.get(key, 0) or 0) < floor:
+                params[key] = floor
+                changed = True
+        if changed:
+            await self.save_params(params, reason="raise_slot_caps")
+        return params
+
     async def analyze(self, context: dict) -> dict:
-        params = await self.get_params()
+        params = await self._raise_slot_caps(await self.get_params())
         market_ctx = context.get("market_context", {}) or {}
         candidates = context.get("buy_candidates", []) or []
         sell_signals = context.get("sell_signals", []) or []
