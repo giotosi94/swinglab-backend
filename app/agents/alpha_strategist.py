@@ -60,6 +60,32 @@ MAX_SHADOW_PROJECTION = {
 ATR_BARS = 20
 
 
+
+def _right_base(asset):
+    """One rule for the watch list and the Telegram alert."""
+    decline = (asset.get("max_strategy") or {}).get("decline_reversal") or {}
+    missing = decline.get("missing") or []
+    if missing != ["NO_BREAKOUT_CANDLE"]:
+        return False
+    if not all(decline.get(flag) for flag in ("stopped", "momentum_change", "accumulation", "poc_shift")):
+        return False
+    master = float(decline.get("master_poc") or 0)
+    price = float(asset.get("price") or 0)
+    peak = float(decline.get("peak") or 0)
+    drawdown = float(decline.get("drawdown_pct") or 0)
+    reasons = (asset.get("max_strategy") or {}).get("rejection_reasons") or []
+    upper_block = bool(((asset.get("max_strategy") or {}).get("cycle_gate") or {}).get("upper_block"))
+    if master <= 0 or price < master:
+        return False
+    if upper_block or "CYCLE_UPPER_EXTENDED" in reasons:
+        return False
+    if drawdown < 35:
+        return False
+    if peak > 0 and price >= peak * 0.85:
+        return False
+    return True
+
+
 class AlphaStrategist(BaseAgent):
     """
     🎯 AGENTE 2: Alpha Strategist v2.2 — "Stock Picker with ML + Leadership"
@@ -985,6 +1011,7 @@ class AlphaStrategist(BaseAgent):
                 "trade_ready": trade_ready,
                 "blocking_phase": blocking,
                 "rejection_reasons": list(dict.fromkeys(reasons)),
+                "watch_ok": _right_base(asset),
                 "soft_warnings": soft_warnings,
                 "rebound_quality": (max_strategy.get("rebound_quality") or {}).get("quality"),
                 "rebound_score": (max_strategy.get("rebound_quality") or {}).get("score", 0),
@@ -1526,22 +1553,7 @@ class AlphaStrategist(BaseAgent):
                 ticker = asset.get("ticker")
                 if not ticker or ticker in open_tickers:
                     continue
-                decline = (asset.get("max_strategy") or {}).get("decline_reversal") or {}
-                missing = decline.get("missing") or []
-                if missing != ["NO_BREAKOUT_CANDLE"]:
-                    continue
-                if not all(decline.get(flag) for flag in ("stopped", "momentum_change", "accumulation", "poc_shift")):
-                    continue
-                master = float(decline.get("master_poc") or 0)
-                price = float(asset.get("price") or 0)
-                peak = float(decline.get("peak") or 0)
-                drawdown = float(decline.get("drawdown_pct") or 0)
-                upper_block = bool(((asset.get("max_strategy") or {}).get("cycle_gate") or {}).get("upper_block"))
-                # Below the decline value the base is not reclaimed. No alert.
-                if master <= 0 or price < master:
-                    continue
-                # Already back near the highs, or the dip was never a real base.
-                if upper_block or drawdown < 35 or (peak > 0 and price >= peak * 0.85):
+                if not _right_base(asset):
                     continue
                 watch.append(asset)
             watch.sort(key=lambda asset: float((asset.get("max_strategy") or {}).get("max_score") or 0), reverse=True)
