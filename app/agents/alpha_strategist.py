@@ -1012,7 +1012,7 @@ class AlphaStrategist(BaseAgent):
             price = float(row.get("price") or 0)
             if not ticker or price <= 0:
                 continue
-            doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -260}})
+            doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -520}})
             ladder = structural_ladder((doc or {}).get("bars") or [], price, price, side)
             if ladder.get("source") != "structure":
                 continue
