@@ -184,7 +184,8 @@ DEFAULT_CYCLE_GATES = {
 LIVE_MAX_POLICY = "max_cycle_paper_v1"
 LIVE_CYCLE_GATES = {
     **DEFAULT_CYCLE_GATES,
-    "upper_position_pct": 40.0,
+    # Block only the upper third of the long range. 40 cut the middle, where a finished base still lives.
+    "upper_position_pct": 66.0,
     "apply_upper_block": True,
     "allow_rounding_exemption": False,
     "min_headroom_atr": 0.0,
