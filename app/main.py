@@ -156,10 +156,24 @@ async def _positions_tick_loop():
         await asyncio.sleep(interval)
 
 
+async def _warm_models():
+    """Load both models once the process is up, so the first desk request
+    does not pay the Mongo read and the pickle load on the only worker."""
+    try:
+        from app.ml.model import ml_model
+        from app.ml.trend_model import trend_predictor
+        await ml_model.load_from_db()
+        await trend_predictor.load_from_db()
+        print("[ML] models warmed")
+    except Exception as e:
+        print(f"[ML] warm failed: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _scheduler_task
     await connect_db()
+    asyncio.create_task(_warm_models())
     # Auto-refresh GLD/SLV after every stocks pipeline run
     try:
         from app.services.metals_refresh import install_metals_auto_refresh
