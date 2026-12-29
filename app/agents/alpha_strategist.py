@@ -41,6 +41,7 @@ MAX_SHADOW_PROJECTION = {
     "max_strategy.strategy_eligible": 1,
     "max_strategy.trade_ready": 1,
     "max_strategy.max_score": 1,
+    "max_strategy.decline_reversal": 1,
     "max_strategy.rejection_reasons": 1,
     "max_strategy.market_phase.phase": 1,
     "max_strategy.entry_plan.status": 1,
@@ -1517,6 +1518,63 @@ class AlphaStrategist(BaseAgent):
                     {"$set": {"at": datetime.utcnow()}},
                     upsert=True,
                 )
+
+            # Before the breakout: base is done, only the candle is missing.
+            # A watch, not a buy. Same name is not sent twice.
+            watch = []
+            for asset in shadow_assets:
+                ticker = asset.get("ticker")
+                if not ticker or ticker in open_tickers:
+                    continue
+                decline = (asset.get("max_strategy") or {}).get("decline_reversal") or {}
+                missing = decline.get("missing") or []
+                if missing != ["NO_BREAKOUT_CANDLE"]:
+                    continue
+                if not all(decline.get(flag) for flag in ("stopped", "momentum_change", "accumulation", "poc_shift")):
+                    continue
+                watch.append(asset)
+            watch.sort(key=lambda asset: float((asset.get("max_strategy") or {}).get("max_score") or 0), reverse=True)
+            watch_sent = 0
+            for asset in watch:
+                if watch_sent >= 2:
+                    break
+                ticker = asset["ticker"]
+                alert_id = f"{ticker}:PRE_BREAKOUT"
+                if await db.telegram_alerts.find_one({"_id": alert_id}):
+                    continue
+                doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -520}})
+                bars = (doc or {}).get("bars") or []
+                if not bars:
+                    continue
+                price = float(asset.get("price") or 0)
+                if price <= 0:
+                    continue
+                from app.services.structure_targets import structural_ladder
+                ladder = structural_ladder(bars, price, price, "long")
+                levels = {
+                    "entry": {"price": price, "label": "Prezzo"},
+                    "stop": {"price": (asset.get("max_strategy") or {}).get("entry_plan", {}).get("invalidation_price"), "label": "Invalidazione"},
+                }
+                for slot_name in ("t1", "t2", "t3", "moon"):
+                    slot = ladder.get(slot_name) or {}
+                    if slot.get("price"):
+                        levels[slot_name] = slot
+                img, poc = render_chart(ticker, bars, levels, side="long")
+                if poc:
+                    levels["poc"] = poc
+                if not img:
+                    continue
+                caption = build_caption(ticker, levels, "", "PRIMA DELLA ROTTURA")
+                caption += "\nBase pronta. Manca solo la candela di rottura. Non è un acquisto."
+                ok = await send_telegram_photo(img, caption)
+                if not ok:
+                    continue
+                await db.telegram_alerts.update_one(
+                    {"_id": alert_id},
+                    {"$set": {"ticker": ticker, "status": "PRE_BREAKOUT", "sent_at": datetime.utcnow()}},
+                    upsert=True,
+                )
+                watch_sent += 1
         except Exception as e:
             print(f"armed chart error: {e}")
 
