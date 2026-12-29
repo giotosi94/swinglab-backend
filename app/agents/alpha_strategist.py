@@ -1534,8 +1534,14 @@ class AlphaStrategist(BaseAgent):
                     continue
                 master = float(decline.get("master_poc") or 0)
                 price = float(asset.get("price") or 0)
+                peak = float(decline.get("peak") or 0)
+                drawdown = float(decline.get("drawdown_pct") or 0)
+                upper_block = bool(((asset.get("max_strategy") or {}).get("cycle_gate") or {}).get("upper_block"))
                 # Below the decline value the base is not reclaimed. No alert.
                 if master <= 0 or price < master:
+                    continue
+                # Already back near the highs, or the dip was never a real base.
+                if upper_block or drawdown < 35 or (peak > 0 and price >= peak * 0.85):
                     continue
                 watch.append(asset)
             watch.sort(key=lambda asset: float((asset.get("max_strategy") or {}).get("max_score") or 0), reverse=True)
