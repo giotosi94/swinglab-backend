@@ -1532,11 +1532,16 @@ class AlphaStrategist(BaseAgent):
                     continue
                 if not all(decline.get(flag) for flag in ("stopped", "momentum_change", "accumulation", "poc_shift")):
                     continue
+                master = float(decline.get("master_poc") or 0)
+                price = float(asset.get("price") or 0)
+                # Below the decline value the base is not reclaimed. No alert.
+                if master <= 0 or price < master:
+                    continue
                 watch.append(asset)
             watch.sort(key=lambda asset: float((asset.get("max_strategy") or {}).get("max_score") or 0), reverse=True)
             watch_sent = 0
             for asset in watch:
-                if watch_sent >= 2:
+                if watch_sent >= 1:
                     break
                 ticker = asset["ticker"]
                 alert_id = f"{ticker}:PRE_BREAKOUT"
