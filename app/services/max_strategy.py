@@ -1342,6 +1342,7 @@ def _decline_reversal(df, atr):
         "accumulation": bool(accumulation),
         "poc_shift": bool(poc_shift),
         "breakout_candle": bool(breakout and holding),
+        "shelf": round(shelf, 2),
     }
 
 
@@ -1570,6 +1571,25 @@ def analyze_max_strategy(df, bars_4h=None, as_of=None, cycle=None, gates=None):
             plan["status"] = "DETECTED"
             plan["order_action"] = "WAIT"
             plan["weekly_plan_qualified"] = False
+    elif bars_4h is not None and len(bars_4h) >= 8:
+        # Daily already broke. 4h only times the entry: do not buy if it fell back under the shelf.
+        shelf = _safe_float(decline.get("shelf"))
+        last_4h = _safe_float(bars_4h["Close"].iloc[-1])
+        held_4h = shelf > 0 and last_4h >= shelf * 0.99
+        timing = "HELD" if held_4h else "UNDER_SHELF"
+        decline["timing_4h"] = timing
+        mtf_plan["entry_plan"]["timing_4h"] = timing
+        if not held_4h:
+            trade_ready = False
+            plan = mtf_plan["entry_plan"]
+            plan["order_action"] = "WAIT"
+            if plan.get("status") in ("ARMED", "TRIGGERED", "CONFIRMED_4H", "CONFIRMED_DAILY", "WAIT_RETEST"):
+                plan["status"] = "WAIT_4H"
+            if "TIMING_4H_UNDER_SHELF" not in strategy_rejections:
+                strategy_rejections.append("TIMING_4H_UNDER_SHELF")
+    else:
+        decline["timing_4h"] = "DAILY_ONLY"
+        mtf_plan["entry_plan"]["timing_4h"] = "DAILY_ONLY"
     if pattern.get("pattern") == "IHS" and pattern.get("broken") and decline.get("ready"):
         score = min(100, score + 12)
         triggers.append("INVERSE_HEAD_SHOULDERS")
