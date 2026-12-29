@@ -1301,9 +1301,9 @@ def _decline_reversal(df, atr):
         if (
             closes[index] > opens[index]
             and closes[index] > shelf
-            and candle_range >= atr * 0.9
-            and closes[index] >= lows[index] + candle_range * 0.65
-            and volumes[index] >= average * 1.2
+            and candle_range >= atr * 0.5
+            and closes[index] >= lows[index] + candle_range * 0.50
+            and volumes[index] >= average
         ):
             breakout = True
             break
