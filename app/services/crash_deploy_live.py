@@ -108,7 +108,6 @@ async def check_and_deploy():
         level = (levels.get(name) or {}).get("price")
         if not level or name in fette_done:
             continue
-        # Measure the future, buy the ETF. ES leads SPY.
         try:
             from app.services.futures_tape import fetch_futures
             es = (await fetch_futures(["ES"])).get("ES") or {}
@@ -120,37 +119,33 @@ async def check_and_deploy():
         fette_done.add(name)
         deploy_cash = cash * FRAC
         if deploy_cash < 100:
-                continue
-
-            if dry:
+            continue
+        if dry:
+            actions.append({
+                "action": f"[DRY] DEPLOY_{name}",
+                "level": level, "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
+                "would_buy_usd": round(deploy_cash, 2),
+            })
+        else:
+            from app.services.alpaca_trader import place_notional_buy
+            res = await place_notional_buy("SPY", round(deploy_cash, 2))
+            if res:
+                sh = deploy_cash / spy_price
+                state["spy_shares"] = state.get("spy_shares", 0) + sh
+                state["spy_invested"] = state.get("spy_invested", 0) + deploy_cash
                 actions.append({
-                    "action": f"[DRY] DEPLOY_{name}",
-                    "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
-                    "would_buy_usd": round(deploy_cash, 2),
+                    "action": f"DEPLOY_{name}",
+                    "level": level, "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
+                    "bought_usd": round(deploy_cash, 2),
                 })
-            else:
-                # 🔴 ESECUZIONE REALE: compra SPY notional
-                from app.services.alpaca_trader import place_notional_buy
-                res = await place_notional_buy("SPY", round(deploy_cash, 2))
-                if res:
-                    sh = deploy_cash / spy_price
-                    state["spy_shares"] = state.get("spy_shares", 0) + sh
-                    state["spy_invested"] = state.get("spy_invested", 0) + deploy_cash
-                    fette_done.add(name)
-                    actions.append({
-                        "action": f"DEPLOY_{name}",
-                        "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
-                        "bought_usd": round(deploy_cash, 2),
-                    })
-                    # Telegram alert
-                    try:
-                        from app.services.telegram_bot import send_telegram
-                        await send_telegram(
-                            f"🔴 <b>CRASH DEPLOY FETTA {f['id']}</b>\n"
-                            f"SPY drawdown {spy_dd:.1f}% · comprato ${deploy_cash:.0f} SPY @ ${spy_price:.2f}"
-                        )
-                    except Exception:
-                        pass
+                try:
+                    from app.services.telegram_bot import send_telegram
+                    await send_telegram(
+                        f"CRASH DEPLOY {name}\n"
+                        f"Livello {level:.2f} · comprato ${deploy_cash:.0f} SPY @ ${spy_price:.2f}"
+                    )
+                except Exception:
+                    pass
 
     # Salva stato
     state["fette_done"] = list(fette_done)
