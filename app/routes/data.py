@@ -482,14 +482,14 @@ MACRO_TAPE = (
     "SPY", "QQQ", "IWM", "DIA", "RSP",
     "GLD", "SLV", "USO", "TLT", "HYG", "VXX",
 )
-FUTURES_TAPE = ("ES", "NQ")
+FUTURES_TAPE = ("ES", "NQ", "GC", "SI")
 
 
 
 @router.get("/macro-chart/{symbol}")
 async def macro_chart(symbol: str):
     """Analysis chart only. ES uses SPY bars, NQ uses QQQ, RSP uses itself."""
-    cash = {"ES": "SPY", "NQ": "QQQ", "RSP": "RSP"}.get(symbol.upper())
+    cash = {"ES": "SPY", "NQ": "QQQ", "RSP": "RSP", "GC": "GLD", "SI": "SLV"}.get(symbol.upper())
     if not cash:
         return Response(status_code=404)
     db = get_db()
@@ -559,7 +559,7 @@ async def macro_live():
     from app.services.futures_tape import volume_profile, against_poc
     db = get_db()
     poc = []
-    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), (None, "RSP")):
+    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), ("GC", "GLD"), ("SI", "SLV"), (None, "RSP")):
         doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
         bars = (doc or {}).get("bars") or []
         profile = volume_profile(bars)

@@ -13,6 +13,8 @@ ET = ZoneInfo("America/New_York")
 FUTURES = {
     "ES": "ES=F",
     "NQ": "NQ=F",
+    "GC": "GC=F",
+    "SI": "SI=F",
 }
 
 
