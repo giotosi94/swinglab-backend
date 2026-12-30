@@ -1060,14 +1060,24 @@ class AlphaStrategist(BaseAgent):
                 reward = 0
             row["risk_reward"] = round(reward / risk, 2) if risk > 0 and reward > 0 else row.get("risk_reward") or 0
 
+
+    def _sector_allowed(self, sector: str, market_ctx: dict) -> bool:
+        """When the HMM gate is closed, only sectors that are pushing pass."""
+        hmm = (market_ctx.get("hmm_gate") or {})
+        if hmm.get("gate") != "chiuso":
+            return True
+        focus = set(market_ctx.get("focus_sectors") or [])
+        inflow = set(market_ctx.get("inflow_sectors") or [])
+        allowed = focus | inflow
+        if not allowed:
+            return True
+        return sector in allowed
+
     def _build_max_live_candidates(self, shadow_assets: list, assets_map: dict,
                                    open_tickers: list, market_ctx: dict, params: dict) -> list:
         if not params.get("max_live_enabled", True):
             return []
         if market_ctx.get("market_regime") == "CRASH":
-            return []
-        hmm = (market_ctx.get("hmm_gate") or {})
-        if hmm.get("gate") == "chiuso":
             return []
         stop_cap = float(params.get("max_stop_cap_pct", 8.0))
         target_mult = float(params.get("max_target_atr_mult", 4.0))
@@ -1176,6 +1186,8 @@ class AlphaStrategist(BaseAgent):
             -row["max_score"],
             row.get("conditional", False),
         ))
+        if (market_ctx.get("hmm_gate") or {}).get("gate") == "chiuso":
+            rows = [row for row in rows if self._sector_allowed(row.get("sector", ""), market_ctx)]
         slots = int(params.get("max_live_slots", 6)) * 2
         selected = rows[:slots]
         if selected:
@@ -1278,9 +1290,6 @@ class AlphaStrategist(BaseAgent):
             return []
         if market_ctx.get("market_regime") in ("BEAR", "CRASH"):
             return []
-        hmm = (market_ctx.get("hmm_gate") or {})
-        if hmm.get("gate") == "chiuso":
-            return []
         max_from_high = float(params.get("trend_max_from_high_pct", 10.0))
         max_rsi = float(params.get("trend_max_rsi", 80.0))
         lookback = int(params.get("trend_rs_lookback", 126))
@@ -1377,6 +1386,8 @@ class AlphaStrategist(BaseAgent):
                 "weekly_trend": "BULL",
                 "sector_flow": "NEUTRAL",
             })
+        if (market_ctx.get("hmm_gate") or {}).get("gate") == "chiuso":
+            rows = [row for row in rows if self._sector_allowed(row.get("sector", ""), market_ctx)]
         rows.sort(key=lambda row: -row["trend_rs_excess_pct"])
         return rows[: int(params.get("trend_live_slots", 4)) * 2]
 
