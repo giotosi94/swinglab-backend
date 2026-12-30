@@ -407,7 +407,7 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None, note=None):
         ax.plot([origin, count - 1], [profile["poc"], profile["poc"]], color="#38bdf8", linewidth=1.6, zorder=2)
         ax.text(origin + 1, profile["poc"], f"POC maestro  {profile['poc']:.2f}", color="#e0f2fe", fontsize=8, va="bottom", zorder=6)
         if shifted:
-            ax.plot([trough, count - 1], [base_profile["poc"], base_profile["poc"]], color="#fbbf24", linewidth=1.3, zorder=2)
+            ax.plot([trough, count - 1], [base_profile["poc"], base_profile["poc"]], color="#fbbf24", linewidth=1.3, linestyle="--", zorder=2)
             ax.text(trough + 1, base_profile["poc"], f"POC shift  {base_profile['poc']:.2f}", color="#fde68a", fontsize=8, va="bottom", zorder=6)
 
     for index in range(count):
