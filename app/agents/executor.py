@@ -458,6 +458,17 @@ class Executor(BaseAgent):
             reconcile = await self._reconcile_pending(db)
             for f in reconcile.get("filled", []):
                 executed_buys.append(f)
+                if not params.get("notify_on_fill", True):
+                    continue
+                symbol = f.get("symbol")
+                qty = f.get("qty")
+                avg = float(f.get("avg") or 0)
+                if is_open:
+                    msg = f"🟢 APERTO {symbol} · {qty} @ ${avg:.2f}"
+                else:
+                    session = market_status.get("session", "chiuso")
+                    msg = f"🟡 FILL a mercato chiuso ({session}) · {symbol} · {qty} @ ${avg:.2f}"
+                await send_telegram(msg)
         except Exception as e:
             print(f"  Reconcile error: {e}")
 
@@ -538,7 +549,7 @@ class Executor(BaseAgent):
                         })
                     if params.get("notify_on_fill") and res.get("status") == "filled":
                         await send_telegram(
-                            f"🟢 BUY {res.get('symbol')} qty={res.get('filled_qty')} @ ${res.get('filled_avg_price', 0):.2f}"
+                            f"🟢 APERTO {res.get('symbol')} · {res.get('filled_qty')} @ ${res.get('filled_avg_price', 0):.2f}"
                         )
                 else:
                     failed_orders.append(res)
