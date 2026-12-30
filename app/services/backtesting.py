@@ -640,6 +640,31 @@ def _kelly_multiplier_bt(closed_positions, params):
     return 1.5
 
 
+
+def _hmm_multiplier_bt(ticker_bars, date_idx_map, date):
+    """Multi-asset HMM size multiplier at a past date. Soft, never a block."""
+    try:
+        from app.ml.regime_hmm import fit_multi, ASSETS
+        series = {}
+        for ticker in ASSETS:
+            bars = ticker_bars.get(ticker)
+            if not bars:
+                continue
+            idx = date_idx_map.get(ticker, {}).get(date)
+            if idx is None or idx < 60:
+                continue
+            window = bars[max(0, idx - 250):idx + 1]
+            series[ticker] = {
+                "closes": [b.get("c") for b in window],
+                "highs": [b.get("h") for b in window],
+                "lows": [b.get("l") for b in window],
+            }
+        result = fit_multi(series)
+        return float(result.get("multiplier", 1.0))
+    except Exception:
+        return 1.0
+
+
 def _apm_exit_proxy(bars_slice, entry_price):
     if len(bars_slice) < 50:
         return False, 0
@@ -1929,8 +1954,8 @@ async def run_backtest(
                     tape_bias = _cash_tape_bias(ticker_bars, date_idx_map, date)
                     regime_multiplier = max(0.0, min(1.2, regime_multiplier + tape_bias * 0.10))
                     dps_multiplier = _dps_multiplier_bt(risk_reward, conf, risk_params)
-                    kelly_multiplier = _kelly_multiplier_bt(closed_position_returns, risk_params)
-                    dynamic_pct = position_size_pct * regime_multiplier * dps_multiplier * kelly_multiplier
+                    hmm_multiplier = _hmm_multiplier_bt(ticker_bars, date_idx_map, date)
+                    dynamic_pct = position_size_pct * regime_multiplier * dps_multiplier * hmm_multiplier
                     pct_cap = equity_now * min(dynamic_pct / 100, max_position_pct / 100)
                     risk_cap = equity_now * (risk_pct_per_trade / 100) * regime_multiplier
                     by_risk = risk_cap / (stop_distance_pct / 100) if stop_distance_pct > 0 else 0
