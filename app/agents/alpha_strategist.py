@@ -1066,6 +1066,9 @@ class AlphaStrategist(BaseAgent):
             return []
         if market_ctx.get("market_regime") == "CRASH":
             return []
+        hmm = (market_ctx.get("hmm_gate") or {})
+        if hmm.get("gate") == "chiuso":
+            return []
         stop_cap = float(params.get("max_stop_cap_pct", 8.0))
         target_mult = float(params.get("max_target_atr_mult", 4.0))
         entry_buffer = float(params.get("max_entry_buffer_pct", 1.5)) / 100.0
@@ -1274,6 +1277,9 @@ class AlphaStrategist(BaseAgent):
         if not params.get("trend_live_enabled", False):
             return []
         if market_ctx.get("market_regime") in ("BEAR", "CRASH"):
+            return []
+        hmm = (market_ctx.get("hmm_gate") or {})
+        if hmm.get("gate") == "chiuso":
             return []
         max_from_high = float(params.get("trend_max_from_high_pct", 10.0))
         max_rsi = float(params.get("trend_max_rsi", 80.0))
