@@ -542,6 +542,15 @@ class TrendPredictor:
         self.model = make_model()
         self.model.fit(X, y)
         class_acc = {}
+        if folds:
+            last_train, last_test = list(_walk_forward(X, y))[-1]
+            holdout = make_model()
+            holdout.fit(X[last_train], y[last_train])
+            holdout_pred = holdout.predict(X[last_test])
+            for cls in [0, 1, 2]:
+                mask = y[last_test] == cls
+                if mask.sum() > 0:
+                    class_acc[TREND_LABELS[cls]] = round(accuracy_score(y[last_test][mask], holdout_pred[mask]) * 100, 1)
         importances = self.model.feature_importances_
         importance_dict = {
             name: round(float(imp), 4)
