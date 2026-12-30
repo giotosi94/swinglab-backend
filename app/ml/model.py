@@ -52,6 +52,39 @@ def _fit_width(values, model):
     return values
 
 
+
+def _make_model():
+    if HAS_XGB:
+        return xgb.XGBClassifier(
+            n_estimators=120, max_depth=3, learning_rate=0.05,
+            subsample=0.8, colsample_bytree=0.8, min_child_weight=3,
+            reg_alpha=0.5, reg_lambda=1.0,
+            use_label_encoder=False, eval_metric="logloss", random_state=42,
+        )
+    return GradientBoostingClassifier(
+        n_estimators=120, max_depth=3, learning_rate=0.05,
+        subsample=0.8, min_samples_leaf=3, random_state=42,
+    )
+
+
+def _walk_forward(X, y, folds=3):
+    """Expanding window. Train on the past, test on the next slice. No shuffle."""
+    count = len(X)
+    if count < 15:
+        return []
+    folds = 3 if count >= 30 else 2
+    test_size = max(3, count // (folds + 2))
+    rows = []
+    for fold in range(folds):
+        test_end = count - (folds - fold - 1) * test_size
+        test_start = test_end - test_size
+        train_end = max(0, test_start - 1)
+        if train_end < 8 or test_start >= test_end:
+            continue
+        rows.append((np.arange(0, train_end), np.arange(test_start, test_end)))
+    return rows
+
+
 class SwingLabModel:
     """XGBoost classifier for trade outcome prediction with lightweight versioning."""
 
@@ -338,56 +371,54 @@ class SwingLabModel:
             {"side": "sell", "pnl_pct": {"$exists": True}}
         ).to_list(length=5000)
         print(f"  Found {len(trades)} real trades")
-        features_list = []
-        labels = []
+        samples = []
         if len(trades) >= 15:
             for t in trades:
                 try:
                     feats = extract_features_from_trade(t)
                     arr = features_to_array(feats)
                     label = 1 if (t.get("pnl_pct", 0) > 0) else 0
-                    features_list.append(arr)
-                    labels.append(label)
+                    samples.append((str(t.get("date") or ""), arr, label))
                 except Exception as e:
                     print(f"  Skip trade: {e}")
                     continue
-            print(f"  Extracted {len(features_list)} feature vectors from real trades")
+            print(f"  Extracted {len(samples)} feature vectors from real trades")
         elif use_synthetic_if_needed:
             print("  Not enough real trades, generating synthetic data...")
             syn_features, syn_labels = await self.generate_synthetic_data(300)
-            features_list = syn_features
-            labels = syn_labels
-            print(f"  Generated {len(features_list)} synthetic samples")
+            samples = [(f"{index:04d}", feats, label) for index, (feats, label) in enumerate(zip(syn_features, syn_labels))]
+            print(f"  Generated {len(samples)} synthetic samples")
         else:
             return {"error": f"Not enough data: {len(trades)} trades (need 15+)"}
-        if len(features_list) < 15:
-            return {"error": f"Not enough valid data: {len(features_list)} samples"}
-        X = np.array(features_list)
-        y = np.array(labels)
-        print(f"  Dataset: {len(X)} samples, {sum(y)} wins, {len(y) - sum(y)} losses")
+        if len(samples) < 15:
+            return {"error": f"Not enough valid data: {len(samples)} samples"}
+        samples.sort(key=lambda item: item[0])
+        X = np.array([item[1] for item in samples])
+        y = np.array([item[2] for item in samples])
+        print(f"  Dataset: {len(X)} samples, {int(sum(y))} wins, {len(y) - int(sum(y))} losses")
         print(f"  Win rate: {sum(y) / len(y) * 100:.1f}%")
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42,
-            stratify=y if len(set(y)) > 1 else None
-        )
-        if HAS_XGB:
-            self.model = xgb.XGBClassifier(
-                n_estimators=120, max_depth=3, learning_rate=0.05,
-                subsample=0.8, colsample_bytree=0.8, min_child_weight=3,
-                reg_alpha=0.5, reg_lambda=1.0,
-                use_label_encoder=False, eval_metric="logloss", random_state=42,
-            )
-        else:
-            self.model = GradientBoostingClassifier(
-                n_estimators=120, max_depth=3, learning_rate=0.05,
-                subsample=0.8, min_samples_leaf=3, random_state=42,
-            )
-        print("  Training model...")
-        self.model.fit(X_train, y_train)
-        y_pred = self.model.predict(X_test)
-        accuracy = round(accuracy_score(y_test, y_pred) * 100, 1)
-        precision = round(precision_score(y_test, y_pred, zero_division=0) * 100, 1)
-        recall = round(recall_score(y_test, y_pred, zero_division=0) * 100, 1)
+        folds = _walk_forward(X, y)
+        if not folds:
+            return {"error": "Not enough ordered samples for walk-forward"}
+        print("  Walk-forward validation...")
+        fold_rows = []
+        for train_idx, test_idx in folds:
+            fold_model = _make_model()
+            fold_model.fit(X[train_idx], y[train_idx])
+            pred = fold_model.predict(X[test_idx])
+            fold_rows.append({
+                "n_test": int(len(test_idx)),
+                "accuracy": round(accuracy_score(y[test_idx], pred) * 100, 1),
+                "precision": round(precision_score(y[test_idx], pred, zero_division=0) * 100, 1),
+                "recall": round(recall_score(y[test_idx], pred, zero_division=0) * 100, 1),
+            })
+        accuracy = round(float(np.mean([row["accuracy"] for row in fold_rows])), 1)
+        precision = round(float(np.mean([row["precision"] for row in fold_rows])), 1)
+        recall = round(float(np.mean([row["recall"] for row in fold_rows])), 1)
+        stability = round(float(np.std([row["precision"] for row in fold_rows])), 1)
+        print("  Final fit on all past trades...")
+        self.model = _make_model()
+        self.model.fit(X, y)
         importances = self.model.feature_importances_
         feature_names = get_feature_names()
         importance_dict = {
@@ -404,6 +435,9 @@ class SwingLabModel:
             "train_date": datetime.utcnow().isoformat(),
             "feature_importance": importance_dict,
             "model_type": "xgboost" if HAS_XGB else "sklearn_gb",
+            "validation": "walk_forward",
+            "folds": fold_rows,
+            "precision_stability": stability,
         }
         save_res = await self.save_to_db(promote=True)
         print(f"  Model trained! Accuracy: {accuracy}%")
