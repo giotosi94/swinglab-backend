@@ -119,7 +119,7 @@ async def check_and_deploy():
             continue
         fette_done.add(name)
         deploy_cash = cash * FRAC
-            if deploy_cash < 100:
+        if deploy_cash < 100:
                 continue
 
             if dry:
