@@ -555,6 +555,13 @@ async def macro_chart_detail(symbol: str):
     doc = await db.stock_bars_4h.find_one({"ticker": cash}, {"bars": {"$slice": -120}})
     bars = (doc or {}).get("bars") or []
     if len(bars) < 20:
+        import httpx
+        from app.services.data_fetcher import fetch_4h_bars_from_api
+        async with httpx.AsyncClient(timeout=20) as client:
+            bars = await fetch_4h_bars_from_api(client, cash, 120)
+        if bars:
+            await db.stock_bars_4h.update_one({"ticker": cash}, {"$set": {"ticker": cash, "bars": bars}}, upsert=True)
+    if len(bars) < 20:
         return Response(status_code=404)
     for bar in bars:
         bar["date"] = str(bar.get("datetime") or bar.get("date") or "")[:16].replace("T", " ")
