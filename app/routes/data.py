@@ -481,6 +481,7 @@ MACRO_TAPE = (
     "SPY", "QQQ", "IWM", "DIA", "RSP",
     "GLD", "SLV", "USO", "TLT", "HYG", "VXX",
 )
+FUTURES_TAPE = ("ES", "NQ")
 
 
 @router.get("/macro-live")
@@ -490,6 +491,8 @@ async def macro_live():
     from app.services.alpaca_trader import market_session_now
     session = market_session_now()
     closed = not session.get("is_regular")
+    from app.services.futures_tape import fetch_futures
+    futures = await fetch_futures(FUTURES_TAPE)
     quotes = await get_live_prices(list(MACRO_TAPE)) or {}
     closes = {}
     if closed:
@@ -501,6 +504,14 @@ async def macro_live():
         closes = {row["symbol"]: row for row in rows_db if row.get("price")}
     rows = []
     newest = None
+    for sym in FUTURES_TAPE:
+        quote = futures.get(sym)
+        if not quote:
+            continue
+        rows.append(quote)
+        trade_time = quote.get("trade_time")
+        if trade_time and (newest is None or trade_time > newest):
+            newest = trade_time
     for sym in MACRO_TAPE:
         quote = dict(quotes.get(sym) or {})
         official = closes.get(sym)

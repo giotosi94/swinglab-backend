@@ -501,10 +501,21 @@ class MacroAnalyst(BaseAgent):
 
         if intraday_enabled:
             live_quotes = await self._load_live_quotes(["SPY"] + SECTOR_ETFS)
-            spy_intraday, spy_live_ok = self._intraday_move(
-                live_quotes.get("SPY"), spy_closes[-1]
-            )
-            intraday_available = spy_live_ok
+            try:
+                from app.services.futures_tape import fetch_futures
+                es = (await fetch_futures(["ES"])).get("ES")
+            except Exception:
+                es = None
+            if es and es.get("change_pct") is not None:
+                spy_intraday = float(es["change_pct"])
+                intraday_available = True
+                result["intraday_source"] = "ES"
+            else:
+                spy_intraday, spy_live_ok = self._intraday_move(
+                    live_quotes.get("SPY"), spy_closes[-1]
+                )
+                intraday_available = spy_live_ok
+                result["intraday_source"] = "SPY"
 
         result["intraday_available"] = intraday_available
         result["intraday_spy_move"] = spy_intraday
