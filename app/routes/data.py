@@ -544,6 +544,35 @@ async def macro_chart(symbol: str):
     return Response(content=image, media_type="image/png")
 
 
+
+@router.get("/macro-chart-detail/{symbol}")
+async def macro_chart_detail(symbol: str):
+    """Low timeframe detail. Last 4h bars, same volume read."""
+    cash = {"ES": "SPY", "NQ": "QQQ", "RTY": "IWM", "ZN": "TLT", "CL": "USO", "DX": "UUP", "RSP": "RSP", "GC": "GLD", "SI": "SLV"}.get(symbol.upper())
+    if not cash:
+        return Response(status_code=404)
+    db = get_db()
+    doc = await db.stock_bars_4h.find_one({"ticker": cash}, {"bars": {"$slice": -120}})
+    bars = (doc or {}).get("bars") or []
+    if len(bars) < 20:
+        return Response(status_code=404)
+    for bar in bars:
+        bar["date"] = str(bar.get("datetime") or bar.get("date") or "")[:16].replace("T", " ")
+    from app.services.chart_print import render_chart, volume_story
+    story = volume_story(bars) if symbol.upper() in ("ES", "NQ") else {"levels": {}, "lines": []}
+    levels = story.get("levels") or {}
+    note = "\n".join(story.get("lines") or []) or None
+    if not levels:
+        from app.services.futures_tape import volume_profile
+        profile = volume_profile(bars[-40:]) or {}
+        if profile.get("poc"):
+            levels["poc"] = {"price": profile["poc"], "label": "POC"}
+    image, _poc = render_chart(f"{symbol.upper()} · {cash} · 4h", bars[-90:], levels, note=note)
+    if not image:
+        return Response(status_code=404)
+    return Response(content=image, media_type="image/png")
+
+
 @router.get("/macro-read/{symbol}")
 async def macro_read(symbol: str):
     """What price is doing versus the volume profiles. ES and NQ only."""
