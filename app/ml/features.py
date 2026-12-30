@@ -189,6 +189,9 @@ def extract_features_from_trade(trade, asset_at_entry=None, market_context=None)
         "setup_score": trade.get("confluence", trade.get("setup_score", asset.get("setup_score", 0))),
         "candlestick_patterns": trade.get("patterns", asset.get("candlestick_patterns", [])),
         "pct_from_high": trade.get("pct_from_high", asset.get("pct_from_high", -50)),
+        "in_value_area": trade.get("in_value_area", asset.get("in_value_area", 0)),
+        "poc_shift_significant": trade.get("poc_shift_significant", asset.get("poc_shift_significant", 0)),
+        "acceptance_state": trade.get("acceptance_state", asset.get("acceptance_state", 0)),
     }
 
     return extract_features_from_asset(pseudo, mc)
