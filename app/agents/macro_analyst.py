@@ -940,9 +940,18 @@ class MacroAnalyst(BaseAgent):
     async def _futures_poc_tape(self, db) -> dict:
         """ES and NQ lead SPY and QQQ. RSP is cash only. POC is volumetric."""
         from app.services.futures_tape import fetch_futures, volume_profile, against_poc
-        futures = await fetch_futures(["ES", "NQ"])
+        futures = await fetch_futures(["ES", "NQ", "RTY", "ZN", "CL", "DX"])
         reads = []
-        for future, cash in (("ES", "SPY"), ("NQ", "QQQ")):
+        # sign +1: above POC supports equities. sign -1: above POC is a headwind.
+        leaders = (
+            ("ES", "SPY", 1.0, 1),
+            ("NQ", "QQQ", 1.0, 1),
+            ("RTY", "IWM", 0.7, 1),
+            ("ZN", "TLT", 0.6, 1),
+            ("CL", "USO", 0.3, -1),
+            ("DX", "UUP", 0.6, -1),
+        )
+        for future, cash, weight, sign in leaders:
             doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
             bars = (doc or {}).get("bars") or []
             profile = volume_profile(bars)
@@ -957,6 +966,8 @@ class MacroAnalyst(BaseAgent):
                 "change_pct": change,
                 "implied": round(implied, 2) if implied else None,
                 "source": "futures" if change is not None else "cash",
+                "weight": weight,
+                "sign": sign,
             })
             reads.append(read)
         doc = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -60}})
@@ -973,8 +984,9 @@ class MacroAnalyst(BaseAgent):
             if distance is None:
                 continue
             # Futures move counts more than the cash equal-weight, which cannot lead overnight.
-            weight = 1.0 if item["source"] == "futures" else 0.5
-            signed.append(max(-1.0, min(1.0, distance / 1.5)) * weight)
+            weight = float(item.get("weight") or (1.0 if item["source"] == "futures" else 0.5))
+            sign = int(item.get("sign") or 1)
+            signed.append(max(-1.0, min(1.0, distance / 1.5)) * weight * sign)
         bias = round(sum(signed) / len(signed), 3) if signed else 0.0
         return {"reads": reads, "bias": bias}
 

@@ -13,6 +13,10 @@ ET = ZoneInfo("America/New_York")
 FUTURES = {
     "ES": "ES=F",
     "NQ": "NQ=F",
+    "RTY": "RTY=F",
+    "ZN": "ZN=F",
+    "CL": "CL=F",
+    "DX": "DX-Y.NYB",
     "GC": "GC=F",
     "SI": "SI=F",
 }
@@ -26,7 +30,8 @@ async def fetch_futures(symbols=None) -> dict:
             yahoo = FUTURES.get(label)
             if not yahoo:
                 continue
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo}?interval=1m&range=5d"
+            from urllib.parse import quote
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(yahoo, safe='=')}?interval=1m&range=5d"
             try:
                 response = await client.get(url)
                 if response.status_code != 200:

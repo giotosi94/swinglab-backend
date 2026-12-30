@@ -41,7 +41,7 @@ SYSTEM_PROMPT = """Sei un analista di mercato senior (US equities, swing).
 Scrivi in italiano, tono professionale e diretto.
 
 Struttura obbligatoria (usa titoli di sezione, puoi usare punti):
-1. Intraday — ES per lo S&P, NQ per il Nasdaq, GC per l'oro, SI per l'argento. Dove sono rispetto al POC volumetrico. RSP è equal weight e non ha il future.
+1. Intraday — ES S&P, NQ Nasdaq, RTY Russell, ZN tassi, CL petrolio, DX dollaro, GC oro, SI argento. Dove sono rispetto al POC. Dollaro e petrolio sopra il POC sono un freno per le azioni. ZN sopra il POC è tassi più bassi, di supporto. RSP è equal weight e non ha il future.
 2. Indici cash — SPY, QQQ, RSP, IWM. Concentrazione (SPY batte RSP) o partecipazione ampia.
 3. Metalli ed ETF settoriali — oro e argento prima, poi chi è forte e chi è debole tra XLK XLF XLV XLI XLY XLP XLE XLU XLB XLRE XLC.
 4. Mag 7 — chi guida e chi frena.
@@ -142,7 +142,7 @@ async def build_market_snapshot() -> dict:
     from app.services.futures_tape import fetch_futures, volume_profile, against_poc
     futures = await fetch_futures(["ES", "NQ"])
     tape = []
-    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), ("GC", "GLD"), ("SI", "SLV"), (None, "RSP")):
+    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), ("RTY", "IWM"), ("ZN", "TLT"), ("CL", "USO"), ("DX", "UUP"), ("GC", "GLD"), ("SI", "SLV"), (None, "RSP")):
         doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
         bars = (doc or {}).get("bars") or []
         profile = volume_profile(bars)
