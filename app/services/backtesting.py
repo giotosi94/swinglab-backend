@@ -837,6 +837,13 @@ def _fast_weekly_trend(series, idx):
 
 
 def _fast_confluence_and_target(series, idx, use_mtf=True, use_momentum=True):
+    """Confluence allineata al live AlphaStrategist (fattori calcolabili dai bar).
+
+    Replica i punti del live per: RSI sweet spot, EMA alignment, relative volume,
+    MTF weekly, near 52w high, daily change, MACD. Normalizza su max raw ~10
+    (sottoinsieme dei 25 live) così la scala 0-100 è comparabile.
+    use_mtf / use_momentum sono ignorati: sempre attivi come in live.
+    """
     n = idx + 1
     if n < 50:
         return 0, 0, 0, "none"
@@ -845,13 +852,34 @@ def _fast_confluence_and_target(series, idx, use_mtf=True, use_momentum=True):
     lows = series["l"]
     volumes = series["v"]
     price = closes[idx]
+    if price <= 0:
+        return 0, 0, 0, "none"
+
     rsi = _calc_rsi(closes[max(0, n - 15):n]) if n >= 15 else 50.0
     ema10 = series["ema10"][n]
     ema20 = series["ema20"][n]
     ema50 = series["ema50"][n]
-    avg_vol = np.mean(volumes[max(0, n - 20):n])
-    rel_vol = volumes[idx] / avg_vol if avg_vol > 0 else 1
-    ret_20d = ((price - closes[n - 21]) / closes[n - 21] * 100) if n >= 21 else 0
+    avg_vol = np.mean(volumes[max(0, n - 20):n]) if n >= 20 else np.mean(volumes[:n])
+    rel_vol = volumes[idx] / avg_vol if avg_vol > 0 else 1.0
+
+    # MACD semplice (12/26/9) sul close
+    def _ema_series(vals, period):
+        if len(vals) < period:
+            return vals[-1] if vals else 0
+        k = 2 / (period + 1)
+        e = vals[0]
+        for v in vals[1:]:
+            e = v * k + e * (1 - k)
+        return e
+    macd_hist = 0.0
+    if n >= 35:
+        window = closes[max(0, n - 60):n]
+        ema12 = _ema_series(window, 12)
+        ema26 = _ema_series(window, 26)
+        macd_line = ema12 - ema26
+        # signal approx
+        macd_hist = macd_line  # segno sufficiente per il fattore live
+
     atr_period = 14
     trs = []
     for i in range(max(1, n - atr_period), n):
@@ -863,54 +891,52 @@ def _fast_confluence_and_target(series, idx, use_mtf=True, use_momentum=True):
         trs.append(tr)
     atr = np.mean(trs) if trs else price * 0.02
     atr_pct = (atr / price * 100) if price > 0 else 2.0
-    score = 0
-    if price > ema10 > ema20 > ema50:
-        score += 25
-    elif price > ema20 > ema50:
-        score += 15
-    elif price > ema50:
-        score += 5
+
+    # --- scoring allineato ai punti live (raw) ---
+    raw = 0.0
+    # RSI sweet spot (max 1.0)
     if 40 <= rsi <= 60:
-        score += 20
+        raw += 1.0
     elif 30 <= rsi < 40:
-        score += 12
-    elif rsi < 30:
-        score += 8
-    if ret_20d > 5:
-        score += 15
-    elif ret_20d > 0:
-        score += 8
+        raw += 0.5
+    # EMA alignment (max 1.5)
+    if ema50 > 0 and price > ema10 > ema20 > ema50:
+        raw += 1.5
+    elif ema50 > 0 and price > ema20 > ema50:
+        raw += 0.75
+    # Relative volume (max 1.0)
     if rel_vol >= 1.5:
-        score += 15
-    elif rel_vol >= 1.0:
-        score += 8
-    if closes[idx] > closes[n - 5]:
-        score += 10
-    wtrend, wslope = _fast_weekly_trend(series, idx) if use_mtf else ("UNKNOWN", "flat")
+        raw += 1.0
+    # MTF weekly (max 2.5)
+    wtrend, wslope = _fast_weekly_trend(series, idx)
     if wtrend == "BULL" and wslope == "rising":
-        score += 12
+        raw += 2.5
     elif wtrend == "BULL":
-        score += 7
+        raw += 1.5
     elif wtrend == "NEUTRAL":
-        score += 2
+        raw += 0.5
     elif wtrend == "BEAR":
-        score -= 10
-    if use_momentum:
-        if 55 <= rsi <= 70:
-            score += 10
-        elif 70 < rsi <= 78:
-            score += 5
-        if ret_20d > 10:
-            score += 10
-        elif ret_20d > 5:
-            score += 5
-        high_all = series["high_max"][idx]
-        pfh = (price - high_all) / high_all * 100 if high_all > 0 else -50
-        if pfh > -3:
-            score += 8
-        elif pfh > -8:
-            score += 4
-    score = max(0, min(score, 100))
+        raw -= 2.0
+    # Near 52w high (max 0.5) — usa high_max del series
+    high_all = series.get("high_max", [price])[idx] if "high_max" in series else price
+    pfh = (price / high_all - 1) * 100 if high_all > 0 else -50
+    if pfh >= -10:
+        raw += 0.5
+    # Daily change 0..5% (max 0.5)
+    if n >= 2 and closes[idx-1] > 0:
+        day_chg = (price / closes[idx-1] - 1) * 100
+        if 0 < day_chg <= 5:
+            raw += 0.5
+    # MACD positive (max 1.0)
+    if macd_hist > 0:
+        raw += 1.0
+
+    # Normalizza su max raw dei fattori presenti (~8.5) → 0-100
+    # (live usa 25; qui usiamo il sottoinsieme calcolabile)
+    MAX_RAW = 8.5
+    score = max(0.0, min(100.0, (raw / MAX_RAW) * 100))
+
+    # Setup type (stesso del precedente, utile per target)
     if price > ema10 > ema20 > ema50:
         setup = "breakout"
     elif abs(price - ema20) / price < 0.02:
@@ -919,6 +945,7 @@ def _fast_confluence_and_target(series, idx, use_mtf=True, use_momentum=True):
         setup = "pullback_to_poc"
     else:
         setup = "neutral"
+
     target_multiplier = {
         "breakout": 4.0,
         "ema_bounce": 3.0,
@@ -1152,7 +1179,7 @@ def _calc_apm_position_stats(position_trades):
 
 async def run_backtest(
     days: int = 180,
-    min_confluence: float = 55,
+    min_confluence: float = 48,
     max_positions: int = 8,
     position_size_pct: float = 12.0,
     starting_capital: float = 100000,
@@ -1203,14 +1230,20 @@ async def run_backtest(
     on_progress=None,
 ):
     """
-    Backtest v2.0 con APM COMPLETO:
-    - Adaptive targets (T1/T2/T3 = ratio × target Alpha)
-    - Scale-out 30%/30%/25% sulla quantita' residua
-    - Floor 0%/+3%/+8% dopo T1/T2/T3
-    - Il T3 e' parziale: il runner resta aperto
-    - Holding minimo 1 giorno prima degli scale-out
-    - Rotazione settoriale disattivata di default e solo testabile in isolamento
+    Backtest allineato al live:
+    - Alpha usa confluence multi-fattore (sottoinsieme calcolabile dai bar)
+    - min_confluence default 48 (come live)
+    - MTF / momentum sempre attivi
+    - Flag sperimentali (sector_bottom, rotation, sector_intelligence, bottom_entry)
+      forzati a False per non divergere dal live
     """
+    # Forza comportamento live: niente toggle che creano scostamenti
+    use_mtf = True
+    use_momentum = True
+    use_sector_bottom = False
+    use_rotation = False
+    use_sector_intelligence = False
+    use_bottom_entry = False
     db = get_db()
     from app.services.data_fetcher import SECTOR_STOCKS
     universe_sector = {}
