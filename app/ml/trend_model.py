@@ -534,7 +534,7 @@ class TrendPredictor:
             model.fit(X[train_idx], y[train_idx])
             pred = model.predict(X[test_idx])
             acc = round(accuracy_score(y[test_idx], pred) * 100, 1)
-            folds.append({"accuracy": acc, "test_size": int(len(test_idx))})
+            folds.append({"accuracy": acc, "n_test": int(len(test_idx))})
         accuracies = [fold["accuracy"] for fold in folds]
         accuracy = round(float(np.mean(accuracies)), 1) if accuracies else 0.0
         stability = round(float(np.std(accuracies)), 1) if len(accuracies) > 1 else 0.0
@@ -557,7 +557,7 @@ class TrendPredictor:
             "model_type": "xgboost" if HAS_XGB else "sklearn_gb",
             "validation": "walk_forward",
             "folds": folds,
-            "stability": stability,
+            "precision_stability": stability,
         }
         save_res = await self.save_to_db(promote=True)
         print(f"  Model trained! Accuracy: {accuracy}%")
