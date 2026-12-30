@@ -940,18 +940,55 @@ class MacroAnalyst(BaseAgent):
     async def _futures_poc_tape(self, db) -> dict:
         """ES and NQ lead SPY and QQQ. RSP is cash only. POC is volumetric."""
         from app.services.futures_tape import fetch_futures, volume_profile, against_poc
+        from app.services.chart_print import volume_story
         futures = await fetch_futures(["ES", "NQ", "RTY", "ZN", "CL", "DX"])
         reads = []
-        # sign +1: above POC supports equities. sign -1: above POC is a headwind.
-        leaders = (
-            ("ES", "SPY", 1.0, 1),
-            ("NQ", "QQQ", 1.0, 1),
-            ("RTY", "IWM", 0.7, 1),
-            ("ZN", "TLT", 0.6, 1),
-            ("CL", "USO", 0.3, -1),
-            ("DX", "UUP", 0.6, -1),
-        )
-        for future, cash, weight, sign in leaders:
+        # Deep volume read. These are the equity market. Sign +1 supports stocks.
+        deep = (("ES", "SPY", 1.0, 1), ("NQ", "QQQ", 1.0, 1), ("RTY", "IWM", 0.7, 1))
+        for future, cash, weight, sign in deep:
+            doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -420}})
+            bars = (doc or {}).get("bars") or []
+            last = float(bars[-1].get("c") or 0) if bars else 0
+            quote = futures.get(future) or {}
+            change = quote.get("change_pct")
+            story = volume_story(bars)
+            levels = story.get("levels") or {}
+            discesa = (levels.get("discesa") or {}).get("price")
+            vah = (levels.get("vah") or {}).get("price")
+            val = (levels.get("val") or {}).get("price")
+            recente = (levels.get("recente") or {}).get("price")
+            maestro = (levels.get("maestro") or {}).get("price")
+            implied = last * (1 + float(change) / 100) if last and change is not None else last
+            if implied and vah and implied > vah:
+                score = 1.0
+                state = "accetta sopra"
+            elif implied and val and implied < val:
+                score = -1.0
+                state = "accetta sotto"
+            elif implied and discesa and implied >= discesa:
+                score = 0.45
+                state = "dentro, sopra POC"
+            elif implied and discesa:
+                score = -0.45
+                state = "dentro, sotto POC"
+            else:
+                score = 0.0
+                state = "n/d"
+            if recente and maestro and maestro > 0:
+                shift = (recente - maestro) / maestro
+                score += 0.25 if shift > 0.01 else (-0.25 if shift < -0.01 else 0.0)
+            score = max(-1.0, min(1.0, score))
+            reads.append({
+                "name": future, "cash": cash, "change_pct": change,
+                "implied": round(implied, 2) if implied else None,
+                "poc": discesa, "side": "sopra" if score > 0 else "sotto",
+                "distance_pct": round((implied - discesa) / discesa * 100, 2) if implied and discesa else None,
+                "source": "futures", "weight": weight, "sign": sign,
+                "state": state, "score": round(score, 2),
+            })
+        # Binary signed read. Direction matters, the profile does not.
+        binary = (("ZN", "TLT", 0.6, 1), ("CL", "USO", 0.3, -1), ("DX", "UUP", 0.6, -1))
+        for future, cash, weight, sign in binary:
             doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
             bars = (doc or {}).get("bars") or []
             profile = volume_profile(bars)
@@ -960,33 +997,29 @@ class MacroAnalyst(BaseAgent):
             change = quote.get("change_pct")
             implied = last * (1 + float(change) / 100) if last and change is not None else last
             read = against_poc(implied, profile) or {}
-            read.update({
-                "name": future,
-                "cash": cash,
-                "change_pct": change,
-                "implied": round(implied, 2) if implied else None,
-                "source": "futures" if change is not None else "cash",
-                "weight": weight,
-                "sign": sign,
-            })
+            read.update({"name": future, "cash": cash, "change_pct": change, "implied": round(implied, 2) if implied else None, "source": "futures", "weight": weight, "sign": sign})
             reads.append(read)
-        doc = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -60}})
+        doc = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -420}})
         bars = (doc or {}).get("bars") or []
-        profile = volume_profile(bars)
+        story = volume_story(bars)
+        levels = story.get("levels") or {}
+        discesa = (levels.get("discesa") or {}).get("price")
         last = float(bars[-1].get("c") or 0) if bars else 0
-        read = against_poc(last, profile) or {}
-        read.update({"name": "RSP", "cash": "RSP", "change_pct": None, "implied": round(last, 2) if last else None, "source": "cash"})
-        reads.append(read)
+        score = 0.45 if discesa and last >= discesa else (-0.45 if discesa else 0.0)
+        reads.append({"name": "RSP", "cash": "RSP", "change_pct": None, "implied": round(last, 2) if last else None, "poc": discesa, "side": "sopra" if score > 0 else "sotto", "source": "cash", "weight": 0.5, "sign": 1, "score": score})
 
         signed = []
         for item in reads:
-            distance = item.get("distance_pct")
-            if distance is None:
-                continue
-            # Futures move counts more than the cash equal-weight, which cannot lead overnight.
-            weight = float(item.get("weight") or (1.0 if item["source"] == "futures" else 0.5))
+            weight = float(item.get("weight") or 0.5)
             sign = int(item.get("sign") or 1)
-            signed.append(max(-1.0, min(1.0, distance / 1.5)) * weight * sign)
+            if item.get("score") is not None:
+                value = float(item["score"])
+            else:
+                distance = item.get("distance_pct")
+                if distance is None:
+                    continue
+                value = max(-1.0, min(1.0, distance / 1.5))
+            signed.append(value * weight * sign)
         bias = round(sum(signed) / len(signed), 3) if signed else 0.0
         return {"reads": reads, "bias": bias}
 
