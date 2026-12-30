@@ -365,6 +365,31 @@ class TrendPredictor:
     # Version management API
     # ------------------------------------------------------------------
 
+
+    async def prune_duplicates(self) -> dict:
+        """Drop versions with the same accuracy as production. Keep prod and previous."""
+        db = get_db()
+        pointer = await self._get_production_pointer()
+        active = pointer.get("active_version")
+        previous = pointer.get("previous_version")
+        prod = await db.ml_models.find_one({"_id": active}, {"metadata.accuracy": 1}) if active else None
+        target = ((prod or {}).get("metadata") or {}).get("accuracy")
+        if target is None:
+            return {"deleted": []}
+        cursor = db.ml_models.find(
+            {"_id": {"$regex": f"^{self.MODEL_FAMILY}_v\\d+$"}},
+            {"metadata.accuracy": 1},
+        )
+        doomed = []
+        async for doc in cursor:
+            if doc["_id"] in (active, previous):
+                continue
+            if ((doc.get("metadata") or {}).get("accuracy")) == target:
+                doomed.append(doc["_id"])
+        if doomed:
+            await db.ml_models.delete_many({"_id": {"$in": doomed}})
+        return {"deleted": doomed, "kept": [active, previous]}
+
     async def list_versions(self, limit: int = 10) -> list:
         db = get_db()
         cursor = db.ml_models.find(

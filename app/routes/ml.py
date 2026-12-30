@@ -540,3 +540,13 @@ async def weekly_retrain(
 
     report["finished_at"] = datetime.utcnow().isoformat()
     return report
+
+
+@router.post("/prune-duplicates")
+async def prune_duplicate_versions():
+    """Remove model versions that repeat the production accuracy."""
+    xgb = await ml_model.prune_duplicates()
+    trend = {"deleted": []}
+    if hasattr(trend_predictor, "prune_duplicates"):
+        trend = await trend_predictor.prune_duplicates()
+    return {"xgboost": xgb, "trend": trend}
