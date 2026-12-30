@@ -373,9 +373,19 @@ class SwingLabModel:
         print(f"  Found {len(trades)} real trades")
         samples = []
         if len(trades) >= 15:
+            bar_cache = {}
             for t in trades:
                 try:
-                    feats = extract_features_from_trade(t)
+                    ticker = t.get("ticker")
+                    when = str(t.get("date") or "")[:10]
+                    if ticker and ticker not in bar_cache:
+                        doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -420}})
+                        bar_cache[ticker] = (doc or {}).get("bars") or []
+                    past = [bar for bar in bar_cache.get(ticker, []) if str(bar.get("date") or "")[:10] <= when][-160:]
+                    trade = dict(t)
+                    if len(past) >= 30:
+                        trade.update(volume_structure_features(past))
+                    feats = extract_features_from_trade(trade)
                     arr = features_to_array(feats)
                     label = 1 if (t.get("pnl_pct", 0) > 0) else 0
                     samples.append((str(t.get("date") or ""), arr, label))
