@@ -538,6 +538,47 @@ def _confluence_and_target(bars_slice, use_mtf=True, use_momentum=True):
     return score, target_price, stop_price, setup
 
 
+
+def _cash_tape_bias(ticker_bars, date_idx_map, date):
+    """Point-in-time volume read. Same score as live, on cash bars only."""
+    from app.services.chart_print import volume_story
+    weights = {"SPY": 1.0, "QQQ": 1.0, "IWM": 0.7, "RSP": 0.5}
+    signed = []
+    weight_sum = 0.0
+    for symbol, weight in weights.items():
+        bars = ticker_bars.get(symbol) or []
+        idx = (date_idx_map.get(symbol) or {}).get(date)
+        if idx is None or idx < 40:
+            continue
+        story = volume_story(bars[max(0, idx - 159):idx + 1])
+        levels = story.get("levels") or {}
+        price = story.get("price")
+        discesa = (levels.get("discesa") or {}).get("price")
+        vah = (levels.get("vah") or {}).get("price")
+        val = (levels.get("val") or {}).get("price")
+        recente = (levels.get("recente") or {}).get("price")
+        maestro = (levels.get("maestro") or {}).get("price")
+        if not price or not discesa:
+            continue
+        if price > (vah or 0):
+            score = 1.0
+        elif val and price < val:
+            score = -1.0
+        elif price >= discesa:
+            score = 0.45
+        else:
+            score = -0.45
+        if recente and maestro:
+            shift = (recente - maestro) / maestro
+            score += 0.25 if shift > 0.01 else (-0.25 if shift < -0.01 else 0.0)
+        score = max(-1.0, min(1.0, score))
+        signed.append(score * weight)
+        weight_sum += weight
+    if not weight_sum:
+        return 0.0
+    return round(sum(signed) / weight_sum, 3)
+
+
 def _historical_regime_multiplier(spy_closes):
     if len(spy_closes) < 50:
         return 0.60, "NEUTRAL"
@@ -1156,7 +1197,7 @@ async def run_backtest(
         for tk in tickers:
             if not universe_sector.get(tk):
                 universe_sector[tk] = sec
-    reference_tickers = {"SPY", "QQQ", "RSP"} | set(SECTOR_BOTTOM_CFG.keys())
+    reference_tickers = {"SPY", "QQQ", "IWM", "RSP"} | set(SECTOR_BOTTOM_CFG.keys())
     tradable_tickers = {tk for tk in universe_sector if tk not in reference_tickers}
     wanted = sorted(tradable_tickers | reference_tickers)
     # Finestra del test più lo storico indicatori. A fette, e solo i campi usati:
@@ -1885,6 +1926,8 @@ async def run_backtest(
                     n_spy = spy_close_by_date.get(date, 0)
                     spy_upto = spy_closes_ordered[:n_spy] if n_spy else []
                     regime_multiplier, regime_name = _historical_regime_multiplier(spy_upto)
+                    tape_bias = _cash_tape_bias(ticker_bars, date_idx_map, date)
+                    regime_multiplier = max(0.0, min(1.2, regime_multiplier + tape_bias * 0.10))
                     dps_multiplier = _dps_multiplier_bt(risk_reward, conf, risk_params)
                     kelly_multiplier = _kelly_multiplier_bt(closed_position_returns, risk_params)
                     dynamic_pct = position_size_pct * regime_multiplier * dps_multiplier * kelly_multiplier

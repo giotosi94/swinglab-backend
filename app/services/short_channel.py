@@ -211,8 +211,20 @@ def build_short_candidates(market_ctx: dict, prices: dict, params: dict) -> list
 
     dump = macro_dump_score(market_ctx, prices)
     regime = (market_ctx.get("market_regime") or "").upper()
+    tape = market_ctx.get("futures_tape") or {}
+    bias = float(tape.get("bias") or 0)
+    reads = {item.get("name"): item for item in (tape.get("reads") or [])}
+    leaders_down = all((reads.get(name) or {}).get("score", 0) < 0 for name in ("ES", "NQ") if name in reads)
+    if bias <= -0.25:
+        dump["score"] += 1
+        dump["reasons"].append("tape_against")
+    if leaders_down:
+        dump["score"] += 1
+        dump["reasons"].append("leaders_accept_below")
     min_dump = int(params.get("short_min_dump_score", 3))
-    force_bear = regime in ("BEAR", "CRASH")
+    if bias >= 0.25:
+        min_dump += 1
+    force_bear = regime in ("BEAR", "CRASH") or leaders_down
     if dump["score"] < min_dump and not force_bear:
         return []
 
