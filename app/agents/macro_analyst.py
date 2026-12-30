@@ -1410,7 +1410,9 @@ class MacroAnalyst(BaseAgent):
         candidate_regime = self._apply_hysteresis(smoothed_confidence, last_regime, params)
 
         # ---- Conferma su piu' cicli ----
-        confirm_cycles = max(1, int(params.get("regime_confirm_cycles", 2)))
+        es_nq = [item for item in (futures_tape.get("reads") or []) if item.get("name") in ("ES", "NQ")]
+        es_nq_above = len(es_nq) == 2 and all(item.get("side") == "sopra" for item in es_nq)
+        confirm_cycles = 1 if es_nq_above else max(1, int(params.get("regime_confirm_cycles", 2)))
         regime_changed = False
 
         if not last_regime:

@@ -486,6 +486,31 @@ FUTURES_TAPE = ("ES", "NQ", "RTY", "ZN", "CL", "DX", "GC", "SI")
 
 
 
+
+@router.get("/analysis-chart/{symbol}")
+async def analysis_chart(symbol: str):
+    """Structure chart for a stock. Same print as Telegram, not a buy."""
+    db = get_db()
+    doc = await db.stock_bars.find_one({"ticker": symbol.upper()}, {"bars": {"$slice": -420}})
+    bars = (doc or {}).get("bars") or []
+    if len(bars) < 20:
+        return Response(status_code=404)
+    from app.services.futures_tape import volume_profile
+    from app.services.chart_print import render_chart
+    profile = volume_profile(bars[-60:]) or {}
+    levels = {}
+    if profile.get("poc"):
+        levels["poc"] = {"price": profile["poc"], "label": "POC"}
+    if profile.get("vah"):
+        levels["vah"] = {"price": profile["vah"], "label": "Value area alta"}
+    if profile.get("val"):
+        levels["val"] = {"price": profile["val"], "label": "Value area bassa"}
+    image, _poc = render_chart(symbol.upper(), bars, levels)
+    if not image:
+        return Response(status_code=404)
+    return Response(content=image, media_type="image/png")
+
+
 @router.get("/macro-chart/{symbol}")
 async def macro_chart(symbol: str):
     """Analysis chart only. ES uses SPY bars, NQ uses QQQ, RSP uses itself."""
