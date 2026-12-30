@@ -918,7 +918,8 @@ def _fast_confluence_and_target(series, idx, use_mtf=True, use_momentum=True):
     elif wtrend == "BEAR":
         raw -= 2.0
     # Near 52w high (max 0.5) — usa high_max del series
-    high_all = series.get("high_max", [price])[idx] if "high_max" in series else price
+    hm = series.get("high_max")
+    high_all = hm[idx] if hm and 0 <= idx < len(hm) else price
     pfh = (price / high_all - 1) * 100 if high_all > 0 else -50
     if pfh >= -10:
         raw += 0.5
