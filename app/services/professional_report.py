@@ -98,9 +98,11 @@ def build_user_prompt(context):
     tape = context.get("tape") or []
     if tape:
         bits = []
-        for item in tape[:3]:
-            bits.append("%s %s POC (%s%%)" % (item.get("name"), item.get("side"), item.get("distance_pct")))
-        lines.append("Intraday: %s" % " | ".join(bits))
+        for item in tape:
+            meaning = "freno" if item.get("name") in ("DX", "CL") and item.get("side") == "sopra" else item.get("side")
+            bits.append("%s %s POC (%s%%)" % (item.get("name"), meaning, item.get("distance_pct")))
+        lines.append("Nastro: %s" % " | ".join(bits))
+        lines.append("Nel brief devi usare tutto il nastro, non solo ES e NQ. DX e CL sopra il POC sono un freno.")
     macro_llm = (context.get("macro_llm") or "").strip()
     if macro_llm and len(macro_llm) <= 180:
         lines.append("Nota macro: %s" % macro_llm)

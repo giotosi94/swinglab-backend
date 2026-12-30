@@ -50,7 +50,10 @@ Struttura obbligatoria (usa titoli di sezione, puoi usare punti):
 Regole:
 - 180–280 parole. Non superare 280.
 - Solo fatti presenti nel contesto. Non inventare numeri.
-- Se un future è sopra il POC, è forza. Se è sotto, è debolezza. Non chiamarlo breakout.
+- ES, NQ, RTY sopra il POC sono forza per le azioni. Sotto sono debolezza.
+- ZN sopra il POC è tassi più bassi, di supporto. Sotto è un freno.
+- DX e CL sopra il POC sono un freno per le azioni. Non chiamarli forza.
+- Non chiamare niente breakout. Solo posizione rispetto al POC.
 - Niente disclaimers, niente "come AI".
 - Chiudi con una frase completa.
 """
@@ -140,7 +143,7 @@ async def build_market_snapshot() -> dict:
     sectors.sort(key=lambda x: (x.get("change_pct") is None, -(x.get("change_pct") or 0)))
 
     from app.services.futures_tape import fetch_futures, volume_profile, against_poc
-    futures = await fetch_futures(["ES", "NQ"])
+    futures = await fetch_futures(["ES", "NQ", "RTY", "ZN", "CL", "DX", "GC", "SI"])
     tape = []
     for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), ("RTY", "IWM"), ("ZN", "TLT"), ("CL", "USO"), ("DX", "UUP"), ("GC", "GLD"), ("SI", "SLV"), (None, "RSP")):
         doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
@@ -151,11 +154,13 @@ async def build_market_snapshot() -> dict:
         change = (quote or {}).get("change_pct")
         implied = last * (1 + float(change) / 100) if last and change is not None else last
         read = against_poc(implied, profile) or {}
+        sign = {"DX": -1, "CL": -1}.get(future or "", 1)
         read.update({
             "name": future or cash,
             "cash": cash,
             "change_pct": change,
             "source": "futures" if change is not None else "cash",
+            "meaning": "freno se sopra" if sign < 0 else "supporto se sopra",
         })
         if read.get("poc"):
             tape.append(read)
@@ -197,8 +202,8 @@ def build_prompt(snapshot: dict) -> str:
             lines.append(
                 f"- {item['name']} ({item['cash']}): {item.get('side')} POC "
                 f"{item.get('poc')} di {item.get('distance_pct')}% "
-                f"[{item.get('source')}"
-                + (f", future {item.get('change_pct')}%" if item.get("change_pct") is not None else "")
+                f"[{item.get('source')}, {item.get('meaning')}"
+                + (f", variazione {item.get('change_pct')}%" if item.get("change_pct") is not None else "")
                 + "]"
             )
     lines.append("\nINDICI CASH (change %):")
