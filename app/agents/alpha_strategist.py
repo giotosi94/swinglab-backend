@@ -2207,7 +2207,7 @@ class AlphaStrategist(BaseAgent):
             rest = [c for c in top_candidates if c.get("channel") != "MAX" and c["ticker"] not in lead_tickers]
             top_candidates = max_part + leadership_live_candidates + rest
             print(f"  Leadership live: {len(leadership_live_candidates)} candidati")
-        trend_live_candidates = [] if params.get("leadership_live_enabled") else await self._build_trend_live_candidates(
+        trend_live_candidates = await self._build_trend_live_candidates(
             db, assets, open_tickers, {c["ticker"] for c in top_candidates if c.get("channel") == "MAX"},
             market_ctx, params,
         )
