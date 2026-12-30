@@ -522,20 +522,40 @@ async def macro_chart(symbol: str):
     bars = (doc or {}).get("bars") or []
     if len(bars) < 20:
         return Response(status_code=404)
-    from app.services.futures_tape import volume_profile
-    from app.services.chart_print import render_chart
-    profile = volume_profile(bars[-60:]) or {}
-    levels = {}
-    if profile.get("poc"):
-        levels["poc"] = {"price": profile["poc"], "label": "POC"}
-    if profile.get("vah"):
-        levels["vah"] = {"price": profile["vah"], "label": "Value area alta"}
-    if profile.get("val"):
-        levels["val"] = {"price": profile["val"], "label": "Value area bassa"}
-    image, _poc = render_chart(f"{symbol.upper()} · {cash}", bars, levels)
+    from app.services.chart_print import render_chart, volume_story
+    story = volume_story(bars) if symbol.upper() in ("ES", "NQ") else {"levels": {}, "lines": []}
+    if story.get("levels"):
+        levels = story["levels"]
+        note = "\n".join(story.get("lines") or [])
+    else:
+        from app.services.futures_tape import volume_profile
+        profile = volume_profile(bars[-60:]) or {}
+        levels = {}
+        if profile.get("poc"):
+            levels["poc"] = {"price": profile["poc"], "label": "POC"}
+        if profile.get("vah"):
+            levels["vah"] = {"price": profile["vah"], "label": "Value area alta"}
+        if profile.get("val"):
+            levels["val"] = {"price": profile["val"], "label": "Value area bassa"}
+        note = None
+    image, _poc = render_chart(f"{symbol.upper()} · {cash}", bars, levels, note=note)
     if not image:
         return Response(status_code=404)
     return Response(content=image, media_type="image/png")
+
+
+@router.get("/macro-read/{symbol}")
+async def macro_read(symbol: str):
+    """What price is doing versus the volume profiles. ES and NQ only."""
+    cash = {"ES": "SPY", "NQ": "QQQ"}.get(symbol.upper())
+    if not cash:
+        return {"symbol": symbol, "lines": []}
+    db = get_db()
+    doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -420}})
+    bars = (doc or {}).get("bars") or []
+    from app.services.chart_print import volume_story
+    story = volume_story(bars)
+    return {"symbol": symbol.upper(), "cash": cash, "lines": story.get("lines") or [], "levels": story.get("levels") or {}}
 
 
 @router.get("/macro-live")

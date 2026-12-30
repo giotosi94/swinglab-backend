@@ -263,7 +263,68 @@ def _decline_origin(highs, lows, closes):
     }
 
 
-def render_chart(ticker: str, bars: list, levels: dict, side=None):
+
+def volume_story(bars):
+    """Three profiles for an index: master, decline, last 20 sessions."""
+    window = bars[-160:]
+    if len(window) < 30:
+        return {"lines": [], "levels": {}}
+    lows = np.array([_num(bar, "low", "l") for bar in window])
+    highs = np.array([_num(bar, "high", "h") for bar in window])
+    closes = np.array([_num(bar, "close", "c") for bar in window])
+    volumes = np.array([_num(bar, "volume", "v") or 1 for bar in window])
+    origin = _decline_origin(highs, lows, closes)
+    maestro = _profile(lows, highs, volumes, bins=48)
+    discesa = _profile(lows[origin:], highs[origin:], volumes[origin:], bins=40)
+    recente = _profile(lows[-20:], highs[-20:], volumes[-20:], bins=24) if len(window) >= 20 else None
+    price = float(closes[-1])
+    levels = {}
+    if maestro and maestro.get("poc"):
+        levels["maestro"] = {"price": round(maestro["poc"], 2), "label": "POC maestro"}
+    if discesa and discesa.get("poc"):
+        levels["discesa"] = {"price": round(discesa["poc"], 2), "label": "POC discesa"}
+        levels["vah"] = {"price": round(discesa["vah"], 2), "label": "Value area alta"}
+        levels["val"] = {"price": round(discesa["val"], 2), "label": "Value area bassa"}
+        order = np.argsort(discesa["volumes"])[::-1]
+        added = 0
+        for index in order:
+            center = float(discesa["centers"][index])
+            if abs(center - discesa["poc"]) / max(discesa["poc"], 0.01) < 0.012:
+                continue
+            added += 1
+            levels[f"nodo{added}"] = {"price": round(center, 2), "label": f"Nodo volume {added}"}
+            if added == 2:
+                break
+    if recente and recente.get("poc"):
+        levels["recente"] = {"price": round(recente["poc"], 2), "label": "POC 20 sedute"}
+
+    lines = []
+    if discesa and discesa.get("poc"):
+        if price > discesa["vah"]:
+            lines.append("Prezzo sopra la value area della discesa: i compratori accettano più in alto.")
+        elif price < discesa["val"]:
+            lines.append("Prezzo sotto la value area della discesa: i venditori controllano.")
+        elif price >= discesa["poc"]:
+            lines.append("Dentro la value area, sopra il POC della discesa: tentativo di ripresa, non è uscito.")
+        else:
+            lines.append("Dentro la value area, sotto il POC della discesa: respinto, il grosso del volume è sopra.")
+    if maestro and recente and maestro.get("poc") and recente.get("poc"):
+        shift = (recente["poc"] - maestro["poc"]) / maestro["poc"] * 100
+        if shift > 1:
+            lines.append(f"POC delle ultime 20 sedute salito del {shift:.1f}% sul maestro: il volume si accetta più in alto.")
+        elif shift < -1:
+            lines.append(f"POC delle ultime 20 sedute sceso del {abs(shift):.1f}% sul maestro: il volume si accetta più in basso.")
+        else:
+            lines.append("POC delle ultime 20 sedute fermo sul maestro: nessuna nuova accettazione.")
+    if maestro and discesa and maestro.get("poc") and discesa.get("poc"):
+        if discesa["poc"] > maestro["poc"] * 1.01:
+            lines.append("Il POC della discesa è sopra il maestro: la base sta spostando il volume in alto.")
+        elif discesa["poc"] < maestro["poc"] * 0.99:
+            lines.append("Il POC della discesa è sotto il maestro: il volume della correzione è più in basso.")
+    return {"lines": lines, "levels": levels, "price": round(price, 2)}
+
+
+def render_chart(ticker: str, bars: list, levels: dict, side=None, note=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -383,7 +444,9 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
 
     palette = {
         "Entrata": "#22c55e", "Entry": "#22c55e", "Stop": "#ef4444",
-        "POC": "#38bdf8", "Nodo volume": "#38bdf8",
+        "POC": "#38bdf8", "POC maestro": "#38bdf8", "POC discesa": "#22d3ee",
+        "POC 20 sedute": "#f59e0b", "Nodo volume": "#38bdf8",
+        "Nodo volume 1": "#a78bfa", "Nodo volume 2": "#a78bfa",
         "Chiusura inefficienza": "#f59e0b", "Inefficienza": "#fbbf24",
         "Minimo precedente": "#c084fc", "Massimo precedente": "#a855f7",
         "Massimi": "#e2e8f0", "Minimi": "#e2e8f0",
@@ -451,7 +514,11 @@ def render_chart(ticker: str, bars: list, levels: dict, side=None):
         title += "   ·   " + "  ·  ".join(notes)
     ax.set_title(title, color="#f8fafc", fontsize=11, loc="left")
 
-    fig.tight_layout()
+    if note:
+        fig.text(0.012, 0.012, note, color="#e2e8f0", fontsize=8, va="bottom", ha="left")
+        fig.tight_layout(rect=(0, 0.07, 1, 1))
+    else:
+        fig.tight_layout()
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)

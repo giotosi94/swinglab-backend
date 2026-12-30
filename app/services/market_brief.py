@@ -164,10 +164,18 @@ async def build_market_snapshot() -> dict:
         })
         if read.get("poc"):
             tape.append(read)
+    from app.services.chart_print import volume_story
+    stories = {}
+    for future, cash in (("ES", "SPY"), ("NQ", "QQQ")):
+        doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -420}})
+        story = volume_story((doc or {}).get("bars") or [])
+        if story.get("lines"):
+            stories[future] = story["lines"]
 
     return {
         "as_of": datetime.utcnow().isoformat() + "Z",
         "tape": tape,
+        "stories": stories,
         "regime": market.get("regime"),
         "regime_detail": market.get("regime_detail"),
         "confidence": market.get("confidence"),
@@ -206,6 +214,11 @@ def build_prompt(snapshot: dict) -> str:
                 + (f", variazione {item.get('change_pct')}%" if item.get("change_pct") is not None else "")
                 + "]"
             )
+    if snapshot.get("stories"):
+        lines.append("\nCOSA STA FACENDO IL PREZZO:")
+        for name, story_lines in snapshot["stories"].items():
+            for line in story_lines:
+                lines.append(f"- {name}: {line}")
     lines.append("\nINDICI CASH (change %):")
     for i in snapshot.get("indices") or []:
         lines.append(f"- {i['ticker']}: {_fmt_pct(i.get('change_pct'))}")
