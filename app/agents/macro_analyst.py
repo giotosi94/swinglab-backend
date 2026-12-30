@@ -1137,7 +1137,7 @@ class MacroAnalyst(BaseAgent):
                 "state": state,
                 "gate": gate,
                 "vol_means": result["vol_means"],
-                "note": "Il gate è aperto solo in trend. Range e alta volatilità lo chiudono.",
+                "note": "Informativo. Non blocca gli ingressi.",
             }
         except Exception as exc:
             return {"state": None, "reason": str(exc)}

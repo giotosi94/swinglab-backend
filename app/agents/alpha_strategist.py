@@ -1186,8 +1186,6 @@ class AlphaStrategist(BaseAgent):
             -row["max_score"],
             row.get("conditional", False),
         ))
-        if (market_ctx.get("hmm_gate") or {}).get("gate") == "chiuso":
-            rows = [row for row in rows if self._sector_allowed(row.get("sector", ""), market_ctx)]
         slots = int(params.get("max_live_slots", 6)) * 2
         selected = rows[:slots]
         if selected:
@@ -1386,8 +1384,6 @@ class AlphaStrategist(BaseAgent):
                 "weekly_trend": "BULL",
                 "sector_flow": "NEUTRAL",
             })
-        if (market_ctx.get("hmm_gate") or {}).get("gate") == "chiuso":
-            rows = [row for row in rows if self._sector_allowed(row.get("sector", ""), market_ctx)]
         rows.sort(key=lambda row: -row["trend_rs_excess_pct"])
         return rows[: int(params.get("trend_live_slots", 4)) * 2]
 
