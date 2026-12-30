@@ -1118,25 +1118,34 @@ class MacroAnalyst(BaseAgent):
 
 
     async def _hmm_gate(self, db) -> dict:
-        """Three-state HMM on SPY. A gate, not a direction."""
+        """Three-state HMM multi-asset. Informativo, non blocca."""
         try:
-            from app.ml.regime_hmm import fit_and_decode
-            doc = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -420}})
-            bars = (doc or {}).get("bars") or []
-            if len(bars) < 60:
+            from app.ml.regime_hmm import fit_multi, ASSETS
+            series = {}
+            for ticker in ASSETS:
+                doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -420}})
+                bars = (doc or {}).get("bars") or []
+                if len(bars) < 60:
+                    continue
+                series[ticker] = {
+                    "closes": [b.get("c") for b in bars],
+                    "highs": [b.get("h") for b in bars],
+                    "lows": [b.get("l") for b in bars],
+                }
+            if not series:
                 return {"state": None, "reason": "poche barre"}
-            closes = [b.get("c") for b in bars]
-            highs = [b.get("h") for b in bars]
-            lows = [b.get("l") for b in bars]
-            result = fit_and_decode(closes, highs, lows)
-            if not result:
-                return {"state": None, "reason": "fit fallito"}
-            state = result["state"]
+            result = fit_multi(series)
+            probs = result.get("probabilities") or {}
+            if not probs:
+                return {"state": None, "reason": result.get("reason") or "fit fallito"}
+            state = max(probs, key=probs.get)
             gate = "aperto" if state == "trend" else "chiuso"
             return {
                 "state": state,
                 "gate": gate,
-                "vol_means": result["vol_means"],
+                "probabilities": probs,
+                "multiplier": result.get("multiplier"),
+                "assets": result.get("assets"),
                 "note": "Informativo. Non blocca gli ingressi.",
             }
         except Exception as exc:
