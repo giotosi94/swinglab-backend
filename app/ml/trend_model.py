@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.db.mongodb import get_db
+from app.ml.model import _walk_forward
 
 try:
     import xgboost as xgb
@@ -472,8 +473,7 @@ class TrendPredictor:
         print("\nTREND MODEL TRAINING")
         print("=" * 50)
         db = get_db()
-        all_features = []
-        all_labels = []
+        samples = []
         stocks_used = 0
         stocks_seen = 0
         cursor = db.stock_bars.find(
@@ -488,6 +488,7 @@ class TrendPredictor:
                 continue
             stocks_used += 1
             close = df["Close"]
+            dates = df["date"] if "date" in df.columns else None
             for idx in range(max(20, len(df) - 60), len(df) - 5):
                 features = extract_trend_features(df, idx)
                 if features is None:
@@ -503,39 +504,44 @@ class TrendPredictor:
                     label = 0
                 else:
                     label = 1
-                all_features.append(features)
-                all_labels.append(label)
+                when = str(dates.iloc[idx])[:10] if dates is not None else f"{idx:06d}"
+                samples.append((when, features, label))
             del df
         print(f"  Found {stocks_seen} stocks with bars")
         print(f"  Stocks used: {stocks_used}")
-        print(f"  Total samples: {len(all_features)}")
-        if len(all_features) < 100:
-            return {"error": f"Not enough data: {len(all_features)} samples (need 100+)"}
-        X = np.array(all_features)
-        y = np.array(all_labels)
+        print(f"  Total samples: {len(samples)}")
+        if len(samples) < 100:
+            return {"error": f"Not enough data: {len(samples)} samples (need 100+)"}
+        samples.sort(key=lambda item: item[0])
+        X = np.array([item[1] for item in samples])
+        y = np.array([item[2] for item in samples])
         up_count = int(np.sum(y == 2))
         flat_count = int(np.sum(y == 1))
         down_count = int(np.sum(y == 0))
         print(f"  Classes: UP={up_count}, FLAT={flat_count}, DOWN={down_count}")
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
-        if HAS_XGB:
-            self.model = xgb.XGBClassifier(
-                n_estimators=150, max_depth=5, learning_rate=0.1,
-                use_label_encoder=False, eval_metric="mlogloss", random_state=42,
-            )
-        else:
-            self.model = GradientBoostingClassifier(
+        def make_model():
+            if HAS_XGB:
+                return xgb.XGBClassifier(
+                    n_estimators=150, max_depth=5, learning_rate=0.1,
+                    use_label_encoder=False, eval_metric="mlogloss", random_state=42,
+                )
+            return GradientBoostingClassifier(
                 n_estimators=150, max_depth=5, learning_rate=0.1, random_state=42,
             )
-        print("  Training model...")
-        self.model.fit(X_train, y_train)
-        y_pred = self.model.predict(X_test)
-        accuracy = round(accuracy_score(y_test, y_pred) * 100, 1)
+        folds = []
+        for train_idx, test_idx in _walk_forward(X, y):
+            model = make_model()
+            model.fit(X[train_idx], y[train_idx])
+            pred = model.predict(X[test_idx])
+            acc = round(accuracy_score(y[test_idx], pred) * 100, 1)
+            folds.append({"accuracy": acc, "test_size": int(len(test_idx))})
+        accuracies = [fold["accuracy"] for fold in folds]
+        accuracy = round(float(np.mean(accuracies)), 1) if accuracies else 0.0
+        stability = round(float(np.std(accuracies)), 1) if len(accuracies) > 1 else 0.0
+        print("  Training final model on all data...")
+        self.model = make_model()
+        self.model.fit(X, y)
         class_acc = {}
-        for cls in [0, 1, 2]:
-            mask = y_test == cls
-            if mask.sum() > 0:
-                class_acc[TREND_LABELS[cls]] = round(accuracy_score(y_test[mask], y_pred[mask]) * 100, 1)
         importances = self.model.feature_importances_
         importance_dict = {
             name: round(float(imp), 4)
@@ -549,6 +555,9 @@ class TrendPredictor:
             "train_date": datetime.utcnow().isoformat(),
             "feature_importance": importance_dict,
             "model_type": "xgboost" if HAS_XGB else "sklearn_gb",
+            "validation": "walk_forward",
+            "folds": folds,
+            "stability": stability,
         }
         save_res = await self.save_to_db(promote=True)
         print(f"  Model trained! Accuracy: {accuracy}%")
