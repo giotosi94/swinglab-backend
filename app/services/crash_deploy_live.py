@@ -7,12 +7,9 @@ Gate: agisce SOLO in regime BEAR/CRASH. Compra SPY a fette nei crash.
 from datetime import datetime
 from app.db.mongodb import get_db
 
-# Fette progressive (soglie drawdown SPY, frazione del cash disponibile)
-FETTE = [
-    {"dd": -8,  "id": 1, "frac": 0.30},
-    {"dd": -15, "id": 2, "frac": 0.40},
-    {"dd": -25, "id": 3, "frac": 0.30},
-]
+# Fette sui livelli di volume. Non percentuali fisse.
+LEVELS = ["maestro", "discesa", "nodo1", "nodo2", "val"]
+FRAC = 0.25
 
 
 async def get_crash_deploy_state():
@@ -105,16 +102,29 @@ async def check_and_deploy():
     except Exception:
         pass
 
-    # 7. Valuta le fette
-    for f in FETTE:
-        if spy_dd <= f["dd"] and f["id"] not in fette_done:
-            deploy_cash = cash * f["frac"] * (1.15 if near_poc else 1.0)
+    # 7. Compra a ogni livello di volume toccato
+    levels = (story.get("levels") or {}) if "story" in dir() else {}
+    for name in LEVELS:
+        level = (levels.get(name) or {}).get("price")
+        if not level or name in fette_done:
+            continue
+        # Measure the future, buy the ETF. ES leads SPY.
+        try:
+            from app.services.futures_tape import fetch_futures
+            es = (await fetch_futures(["ES"])).get("ES") or {}
+            es_price = float(es.get("price") or spy_price)
+        except Exception:
+            es_price = spy_price
+        if es_price > level * 1.005:
+            continue
+        fette_done.add(name)
+        deploy_cash = cash * FRAC
             if deploy_cash < 100:
                 continue
 
             if dry:
                 actions.append({
-                    "action": f"[DRY] DEPLOY_FETTA_{f['id']}",
+                    "action": f"[DRY] DEPLOY_{name}",
                     "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
                     "would_buy_usd": round(deploy_cash, 2),
                 })
@@ -126,9 +136,9 @@ async def check_and_deploy():
                     sh = deploy_cash / spy_price
                     state["spy_shares"] = state.get("spy_shares", 0) + sh
                     state["spy_invested"] = state.get("spy_invested", 0) + deploy_cash
-                    fette_done.add(f["id"])
+                    fette_done.add(name)
                     actions.append({
-                        "action": f"DEPLOY_FETTA_{f['id']}",
+                        "action": f"DEPLOY_{name}",
                         "spy_dd": spy_dd, "spy_price": round(spy_price, 2),
                         "bought_usd": round(deploy_cash, 2),
                     })
