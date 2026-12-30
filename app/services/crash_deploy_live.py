@@ -68,10 +68,14 @@ async def check_and_deploy():
     regime = ctx.get("market_regime", "NEUTRAL")
     spy_dd = cr.get("spy_drawdown_pct", 0)
 
-    # 3. GATE REGIME: agisci solo in BEAR/CRASH
-    if regime not in ("BEAR", "CRASH"):
+    # 3. GATE: BEAR/CRASH, or HMM high-vol with a real dip
+    hmm = (ctx.get("hmm_gate") or {})
+    high_vol = float(hmm.get("probabilities", {}).get("high_vol", 0))
+    deep_enough = spy_dd <= -5
+    if regime not in ("BEAR", "CRASH") and not (high_vol > 0.5 and deep_enough):
         return {"status": "gate_closed", "regime": regime, "spy_dd": spy_dd,
-                "note": "Crash deploy attivo solo in BEAR/CRASH"}
+                "hmm_high_vol": round(high_vol, 2),
+                "note": "Serve BEAR/CRASH, o alta vol HMM con drawdown"}
 
     # 4. Prezzo SPY corrente
     spy = await db.market_regime.find_one({"symbol": "SPY"})
@@ -88,10 +92,23 @@ async def check_and_deploy():
     actions = []
     fette_done = set(state.get("fette_done", []))
 
-    # 6. Valuta le fette
+    # 6. Volume: prefer the POC area. Not required, just a better price.
+    near_poc = False
+    try:
+        from app.services.chart_print import volume_story
+        doc = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -420}})
+        bars = (doc or {}).get("bars") or []
+        story = volume_story(bars)
+        poc = ((story.get("levels") or {}).get("discesa") or {}).get("price")
+        if poc and abs(spy_price - poc) / poc < 0.015:
+            near_poc = True
+    except Exception:
+        pass
+
+    # 7. Valuta le fette
     for f in FETTE:
         if spy_dd <= f["dd"] and f["id"] not in fette_done:
-            deploy_cash = cash * f["frac"]
+            deploy_cash = cash * f["frac"] * (1.15 if near_poc else 1.0)
             if deploy_cash < 100:
                 continue
 
