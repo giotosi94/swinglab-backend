@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Query
+from fastapi.responses import Response
 from app.services.data_fetcher import fetch_and_analyze_sectors, fetch_and_analyze_stocks
 from app.services.stock_search import search_and_analyze_stock
 from app.services.auto_trader import run_auto_trader, reset_auto_trader, get_auto_trader_state
@@ -482,6 +483,34 @@ MACRO_TAPE = (
     "GLD", "SLV", "USO", "TLT", "HYG", "VXX",
 )
 FUTURES_TAPE = ("ES", "NQ")
+
+
+
+@router.get("/macro-chart/{symbol}")
+async def macro_chart(symbol: str):
+    """Analysis chart only. ES uses SPY bars, NQ uses QQQ, RSP uses itself."""
+    cash = {"ES": "SPY", "NQ": "QQQ", "RSP": "RSP"}.get(symbol.upper())
+    if not cash:
+        return Response(status_code=404)
+    db = get_db()
+    doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -420}})
+    bars = (doc or {}).get("bars") or []
+    if len(bars) < 20:
+        return Response(status_code=404)
+    from app.services.futures_tape import volume_profile
+    from app.services.chart_print import render_chart
+    profile = volume_profile(bars[-60:]) or {}
+    levels = {}
+    if profile.get("poc"):
+        levels["poc"] = {"price": profile["poc"], "label": "POC"}
+    if profile.get("vah"):
+        levels["vah"] = {"price": profile["vah"], "label": "Value area alta"}
+    if profile.get("val"):
+        levels["val"] = {"price": profile["val"], "label": "Value area bassa"}
+    image, _poc = render_chart(f"{symbol.upper()} · {cash}", bars, levels)
+    if not image:
+        return Response(status_code=404)
+    return Response(content=image, media_type="image/png")
 
 
 @router.get("/macro-live")
