@@ -312,6 +312,7 @@ class Orchestrator:
                 "focus_sectors": market_context.get("focus_sectors") or [],
                 "avoid_sectors": market_context.get("avoid_sectors") or [],
                 "macro_llm": market_context.get("llm_reasoning"),
+                "tape": (market_context.get("futures_tape") or {}).get("reads") or [],
                 "risk_llm": risk_llm,
                 "apm_summary": apm_summary,
                 "top_picks": report.get("steps", {}).get("alpha_strategist", {}).get("top_picks", []),

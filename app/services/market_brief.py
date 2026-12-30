@@ -41,14 +41,16 @@ SYSTEM_PROMPT = """Sei un analista di mercato senior (US equities, swing).
 Scrivi in italiano, tono professionale e diretto.
 
 Struttura obbligatoria (usa titoli di sezione, puoi usare punti):
-1. Indici — SPY (S&P 500), QQQ (Nasdaq), RSP (S&P Equal Weight), IWM (Russell 2000). Concentrazione vs equal weight.
-2. Mag 7 — come si stanno comportando AAPL MSFT GOOGL AMZN NVDA META TSLA. Chi guida, chi frena.
-3. Settori — ranking e rotazione (XLK XLF XLV XLI XLY XLP XLE XLU XLB XLRE XLC). Difensivi vs ciclici vs growth.
-4. Sintesi — bias (risk-on / neutrale / risk-off) e cosa guardare.
+1. Intraday — ES per lo S&P, NQ per il Nasdaq. Dove sono rispetto al POC volumetrico. RSP è equal weight e non ha il future: dillo se è solo cash.
+2. Indici cash — SPY, QQQ, RSP, IWM. Concentrazione (SPY batte RSP) o partecipazione ampia.
+3. ETF settoriali — chi è forte e chi è debole tra XLK XLF XLV XLI XLY XLP XLE XLU XLB XLRE XLC. Difensivi, ciclici, growth.
+4. Mag 7 — chi guida e chi frena.
+5. Sintesi — bias e cosa guardare all'apertura o nella seduta.
 
 Regole:
 - 180–280 parole. Non superare 280.
 - Solo fatti presenti nel contesto. Non inventare numeri.
+- Se un future è sopra il POC, è forza. Se è sotto, è debolezza. Non chiamarlo breakout.
 - Niente disclaimers, niente "come AI".
 - Chiudi con una frase completa.
 """
@@ -82,6 +84,10 @@ def fingerprint(snapshot: dict) -> str:
     sectors = snapshot.get("sectors") or []
     parts.append(",".join(
         f"{s.get('code')}:{s.get('change_pct')}" for s in sectors[:11]
+    ))
+    parts.append(",".join(
+        f"{item.get('name')}:{item.get('side')}:{item.get('distance_pct')}"
+        for item in (snapshot.get("tape") or [])
     ))
     return "|".join(parts)
 
@@ -133,8 +139,30 @@ async def build_market_snapshot() -> dict:
         })
     sectors.sort(key=lambda x: (x.get("change_pct") is None, -(x.get("change_pct") or 0)))
 
+    from app.services.futures_tape import fetch_futures, volume_profile, against_poc
+    futures = await fetch_futures(["ES", "NQ"])
+    tape = []
+    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), (None, "RSP")):
+        doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
+        bars = (doc or {}).get("bars") or []
+        profile = volume_profile(bars)
+        last = float(bars[-1].get("c") or 0) if bars else 0
+        quote = futures.get(future) if future else None
+        change = (quote or {}).get("change_pct")
+        implied = last * (1 + float(change) / 100) if last and change is not None else last
+        read = against_poc(implied, profile) or {}
+        read.update({
+            "name": future or cash,
+            "cash": cash,
+            "change_pct": change,
+            "source": "futures" if change is not None else "cash",
+        })
+        if read.get("poc"):
+            tape.append(read)
+
     return {
         "as_of": datetime.utcnow().isoformat() + "Z",
+        "tape": tape,
         "regime": market.get("regime"),
         "regime_detail": market.get("regime_detail"),
         "confidence": market.get("confidence"),
@@ -163,7 +191,17 @@ def build_prompt(snapshot: dict) -> str:
     if snapshot.get("avoid_sectors"):
         lines.append("Evita: " + ", ".join(snapshot["avoid_sectors"][:5]))
 
-    lines.append("\nINDICI (change %):")
+    if snapshot.get("tape"):
+        lines.append("\nINTRADAY E POC:")
+        for item in snapshot["tape"]:
+            lines.append(
+                f"- {item['name']} ({item['cash']}): {item.get('side')} POC "
+                f"{item.get('poc')} di {item.get('distance_pct')}% "
+                f"[{item.get('source')}"
+                + (f", future {item.get('change_pct')}%" if item.get("change_pct") is not None else "")
+                + "]"
+            )
+    lines.append("\nINDICI CASH (change %):")
     for i in snapshot.get("indices") or []:
         lines.append(f"- {i['ticker']}: {_fmt_pct(i.get('change_pct'))}")
 
@@ -179,7 +217,8 @@ def build_prompt(snapshot: dict) -> str:
         )
 
     lines.append(
-        "\nScrivi il Market Brief con le 4 sezioni richieste. Solo questi numeri."
+        "\nScrivi il Market Brief con le 5 sezioni richieste. "
+        "Prima il nastro intraday e il POC, poi gli ETF. Solo questi numeri."
     )
     return "\n".join(lines)
 

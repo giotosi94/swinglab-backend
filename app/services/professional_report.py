@@ -95,6 +95,12 @@ def build_user_prompt(context):
         "Risk oggi: appro %s / rej %s | exec BUY %s SELL %s"
         % (approved, rejected, executed_buys, executed_sells)
     )
+    tape = context.get("tape") or []
+    if tape:
+        bits = []
+        for item in tape[:3]:
+            bits.append("%s %s POC (%s%%)" % (item.get("name"), item.get("side"), item.get("distance_pct")))
+        lines.append("Intraday: %s" % " | ".join(bits))
     macro_llm = (context.get("macro_llm") or "").strip()
     if macro_llm and len(macro_llm) <= 180:
         lines.append("Nota macro: %s" % macro_llm)
