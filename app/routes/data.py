@@ -527,8 +527,24 @@ async def macro_live():
         trade_time = quote.get("trade_time")
         if trade_time and (newest is None or trade_time > newest):
             newest = trade_time
+    from app.services.futures_tape import volume_profile, against_poc
+    db = get_db()
+    poc = []
+    for future, cash in (("ES", "SPY"), ("NQ", "QQQ"), (None, "RSP")):
+        doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
+        bars = (doc or {}).get("bars") or []
+        profile = volume_profile(bars)
+        last = float(bars[-1].get("c") or 0) if bars else 0
+        quote = futures.get(future) if future else None
+        change = (quote or {}).get("change_pct")
+        implied = last * (1 + float(change) / 100) if last and change is not None else last
+        read = against_poc(implied, profile) or {}
+        read.update({"name": future or cash, "cash": cash, "source": "futures" if change is not None else "cash"})
+        if read.get("poc"):
+            poc.append(read)
     return {
         "quotes": rows,
+        "poc": poc,
         "updated_at": newest or _dt.utcnow().isoformat(),
         "fetched_at": _dt.utcnow().isoformat(),
         "session": session.get("session"),

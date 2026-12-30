@@ -936,6 +936,48 @@ class MacroAnalyst(BaseAgent):
     # ==========================================================
 
 
+
+    async def _futures_poc_tape(self, db) -> dict:
+        """ES and NQ lead SPY and QQQ. RSP is cash only. POC is volumetric."""
+        from app.services.futures_tape import fetch_futures, volume_profile, against_poc
+        futures = await fetch_futures(["ES", "NQ"])
+        reads = []
+        for future, cash in (("ES", "SPY"), ("NQ", "QQQ")):
+            doc = await db.stock_bars.find_one({"ticker": cash}, {"bars": {"$slice": -60}})
+            bars = (doc or {}).get("bars") or []
+            profile = volume_profile(bars)
+            last = float(bars[-1].get("c") or 0) if bars else 0
+            quote = futures.get(future) or {}
+            change = quote.get("change_pct")
+            implied = last * (1 + float(change) / 100) if last and change is not None else last
+            read = against_poc(implied, profile) or {}
+            read.update({
+                "name": future,
+                "cash": cash,
+                "change_pct": change,
+                "implied": round(implied, 2) if implied else None,
+                "source": "futures" if change is not None else "cash",
+            })
+            reads.append(read)
+        doc = await db.stock_bars.find_one({"ticker": "RSP"}, {"bars": {"$slice": -60}})
+        bars = (doc or {}).get("bars") or []
+        profile = volume_profile(bars)
+        last = float(bars[-1].get("c") or 0) if bars else 0
+        read = against_poc(last, profile) or {}
+        read.update({"name": "RSP", "cash": "RSP", "change_pct": None, "implied": round(last, 2) if last else None, "source": "cash"})
+        reads.append(read)
+
+        signed = []
+        for item in reads:
+            distance = item.get("distance_pct")
+            if distance is None:
+                continue
+            # Futures move counts more than the cash equal-weight, which cannot lead overnight.
+            weight = 1.0 if item["source"] == "futures" else 0.5
+            signed.append(max(-1.0, min(1.0, distance / 1.5)) * weight)
+        bias = round(sum(signed) / len(signed), 3) if signed else 0.0
+        return {"reads": reads, "bias": bias}
+
     async def _poc_reclaim(self, db, symbol: str = "QQQ", lookback: int = 50) -> dict:
         """
         True se il prezzo ha riconquistato il POC del volume profile recente
@@ -1336,6 +1378,10 @@ class MacroAnalyst(BaseAgent):
             risk_appetite_score * w.get("w_risk_appetite", 0.08)
         , 1)
 
+        futures_tape = await self._futures_poc_tape(db)
+        futures_bias = float(futures_tape.get("bias") or 0)
+        raw_confidence = round(self._clamp(raw_confidence + futures_bias * 6, 5, 95), 1)
+
         # ---- Smoothing ----
         state_doc = await db.agent_state.find_one({"_id": "macro_regime_state"})
         history = list(state_doc.get("confidence_history", [])) if state_doc else []
@@ -1470,6 +1516,7 @@ class MacroAnalyst(BaseAgent):
             exposure_multiplier = max(exposure_multiplier, base_exposure)
         else:
             exposure_multiplier = min(exposure_multiplier, base_exposure)
+        exposure_multiplier = self._clamp(exposure_multiplier + futures_bias * 0.10, 0.0, 1.2)
 
         # ---- Salva lo stato per il prossimo ciclo ----
         await db.agent_state.update_one(
@@ -1518,6 +1565,7 @@ class MacroAnalyst(BaseAgent):
             "regime_pending": pending_regime,
             "regime_pending_count": pending_count,
             "exposure_multiplier": round(exposure_multiplier, 2),
+            "futures_tape": futures_tape,
             "volatility_regime": volatility_regime,
             "rotation_signal": rotation_signal,
             "rotation_state": rotation_state,
