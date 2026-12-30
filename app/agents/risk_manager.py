@@ -97,39 +97,6 @@ class RiskManager(BaseAgent):
         return {"multiplier": round(final_mult, 3),
                 "breakdown": f"R/R {rr:.2f}->{rr_mult:.2f}x | ML {ml_score:.0f}%->{ml_mult:.2f}x | Conf {confluence:.0f}->{conf_mult:.2f}x | Final {final_mult:.2f}x"}
 
-    async def _calc_kelly_multiplier(self, params: dict, market_ctx: dict) -> dict:
-        db = get_db()
-        if not params.get("kelly_enabled", True):
-            return {"combined": 1.0, "reason": "Kelly disabled"}
-        min_trades = params.get("kelly_min_trades", 20)
-        trades = await db.trade_history.find({"side": "sell", "pnl_pct": {"$exists": True}}).sort("date", -1).limit(100).to_list(100)
-        if len(trades) < min_trades:
-            return {"combined": 1.0, "reason": f"Kelly skipped: {len(trades)}<{min_trades}"}
-        wins = [t for t in trades if t.get("pnl_pct", 0) > 0]
-        losses = [t for t in trades if t.get("pnl_pct", 0) <= 0]
-        if not wins or not losses:
-            return {"combined": 1.0, "reason": "Kelly skipped: no wins/losses"}
-        win_rate = len(wins) / len(trades)
-        avg_win = sum(t.get("pnl_pct", 0) for t in wins) / len(wins)
-        avg_loss = abs(sum(t.get("pnl_pct", 0) for t in losses) / len(losses))
-        if avg_win <= 0 or avg_loss <= 0:
-            return {"combined": 1.0, "reason": "Kelly skipped: invalid avgs"}
-        kelly_pct = (win_rate * avg_win - (1 - win_rate) * avg_loss) / avg_win
-        fractional_kelly = max(0, kelly_pct * params.get("kelly_fractional_factor", 0.25))
-        if fractional_kelly <= 0:
-            kelly_mult = 0.5
-        elif fractional_kelly < 0.05:
-            kelly_mult = 0.5 + (fractional_kelly / 0.05) * 0.5
-        elif fractional_kelly < 0.15:
-            kelly_mult = 1.0 + ((fractional_kelly - 0.05) / 0.10) * 0.5
-        else:
-            kelly_mult = 1.5
-        vol = market_ctx.get("volatility_regime", "NORMAL")
-        vix_mult = {"LOW": 1.0, "NORMAL": 1.0, "HIGH": 0.85, "EXTREME": 0.7}.get(vol, 1.0)
-        return {"combined": round(kelly_mult * vix_mult, 3), "kelly_mult": round(kelly_mult, 3),
-                "volatility_mult": round(vix_mult, 3),
-                "reason": f"Kelly {fractional_kelly*100:.1f}% -> {kelly_mult:.2f}x | Vol {vol} -> {vix_mult:.2f}x"}
-
     def _calc_position_size_notional(self, price, stop_loss, equity, available_capital,
                                       risk_per_trade_usd, position_size_pct, min_notional):
         if price <= 0 or stop_loss <= 0:
@@ -165,6 +132,27 @@ class RiskManager(BaseAgent):
             await self.save_params(params, reason="raise_slot_caps")
         return params
 
+
+    async def _hmm_size_multiplier(self, db) -> dict:
+        """Multi-asset HMM probabilities. Soft size, never a block."""
+        try:
+            from app.ml.regime_hmm import fit_multi, ASSETS
+            series = {}
+            cursor = db.stock_bars.find(
+                {"ticker": {"$in": list(ASSETS)}},
+                {"ticker": 1, "bars": {"$slice": -300}},
+            )
+            async for doc in cursor:
+                bars = doc.get("bars") or []
+                series[doc["ticker"]] = {
+                    "closes": [b.get("c") for b in bars],
+                    "highs": [b.get("h") for b in bars],
+                    "lows": [b.get("l") for b in bars],
+                }
+            return fit_multi(series)
+        except Exception as exc:
+            return {"multiplier": 1.0, "reason": str(exc), "probabilities": None}
+
     async def analyze(self, context: dict) -> dict:
         params = await self._raise_slot_caps(await self.get_params())
         market_ctx = context.get("market_context", {}) or {}
@@ -183,12 +171,12 @@ class RiskManager(BaseAgent):
             return {"approved_trades": [], "rejected_trades": [{**c, "reason": loss_check["reason"]} for c in candidates],
                     "approved_sells": sell_signals, "risk_report": {"loss_check": loss_check, "equity": equity}}
 
+        db = get_db()
         regime_multiplier = float(market_ctx.get("exposure_multiplier", 0.5) or 0.5)
         final_multiplier = regime_multiplier * float(loss_check.get("exposure_modifier", 1.0))
-        kelly = await self._calc_kelly_multiplier(params, market_ctx)
-        kelly_multiplier = float(kelly.get("combined", 1.0))
+        hmm = await self._hmm_size_multiplier(db)
+        hmm_multiplier = float(hmm.get("multiplier", 1.0))
 
-        db = get_db()
         max_live_enabled = bool(params.get("max_live_enabled", True))
         max_live_slots = int(params.get("max_live_slots", 6)) if max_live_enabled else 0
         trend_live_enabled = bool(params.get("trend_live_enabled", False))
@@ -278,7 +266,7 @@ class RiskManager(BaseAgent):
                 rejected_trades.append({**c, "reason": "Invalid price"}); continue
 
             dps = self._calc_smart_multiplier(c, params)
-            dynamic_size_pct = position_size_pct * dps["multiplier"] * kelly_multiplier
+            dynamic_size_pct = position_size_pct * dps["multiplier"] * hmm_multiplier
 
             if stop_loss > 0:
                 sizing = self._calc_position_size_notional(
@@ -334,7 +322,7 @@ class RiskManager(BaseAgent):
                 "equity": round(equity, 2), "cash": round(cash, 2),
                 "metals_mv": round(metals_mv, 2), "max_metals_pct": max_metals_pct,
                 "loss_check": loss_check, "final_multiplier": round(final_multiplier, 3),
-                "kelly": kelly,
+                "hmm": hmm,
                 "max_live": {"enabled": max_live_enabled, "slots": max_live_slots, "open": open_max_positions},
                 "trend_live": {"enabled": trend_live_enabled, "slots": trend_live_slots, "open": open_trend_positions},
                 "mode": "restored_dps_kelly_shadow_metals",

@@ -1,13 +1,9 @@
 """
-Three-state Gaussian HMM on SPY daily bars.
+Multi-asset three-state Gaussian HMM.
 
-States are learned, then labelled by volatility:
-  range     lowest vol
-  trend     middle vol
-  high_vol  highest vol
-
-It is a gate, not a direction call. Walk-forward trains on the past
-and decodes the next slice, so the current state never sees the future.
+Fits on SPY, QQQ, IWM, TLT, GLD. States named by volatility.
+Returns the latest state probability vector, not a hard gate.
+Used as a soft size multiplier in the risk manager.
 """
 
 from __future__ import annotations
@@ -16,36 +12,33 @@ import numpy as np
 
 
 STATES = ("range", "trend", "high_vol")
+ASSETS = ("SPY", "QQQ", "IWM", "TLT", "GLD")
 
 
 def _features(closes, highs, lows):
-    """Log return, 10-day realized vol, and the day's range over close."""
     closes = np.asarray(closes, dtype=float)
     highs = np.asarray(highs, dtype=float)
     lows = np.asarray(lows, dtype=float)
-    returns = np.diff(np.log(np.clip(closes, 1e-6, None)))
-    if len(returns) < 30:
+    if len(closes) < 40:
         return None
+    returns = np.diff(np.log(np.clip(closes, 1e-6, None)))
     vol = np.array([
         returns[max(0, i - 10):i].std() if i >= 10 else returns[:10].std()
         for i in range(len(returns))
     ])
     span = (highs[1:] - lows[1:]) / np.clip(closes[1:], 1e-6, None)
     matrix = np.column_stack([returns, vol, span])
-    matrix = np.nan_to_num(matrix, nan=0.0, posinf=0.0, neginf=0.0)
-    return matrix
+    return np.nan_to_num(matrix, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def _normalise(matrix):
     mean = matrix.mean(axis=0)
     std = matrix.std(axis=0)
     std[std < 1e-8] = 1.0
-    return (matrix - mean) / std, mean, std
+    return (matrix - mean) / std
 
 
 class _GaussianHMM:
-    """Diagonal Gaussian HMM, Baum-Welch, three states."""
-
     def __init__(self, states=3, seed=7):
         self.states = states
         rng = np.random.default_rng(seed)
@@ -62,7 +55,7 @@ class _GaussianHMM:
             logp[state] = -0.5 * (np.sum(np.log(2 * np.pi * var)) + np.sum(diff * diff / var))
         return logp
 
-    def fit(self, matrix, iterations=12):
+    def fit(self, matrix, iterations=8):
         count, _ = matrix.shape
         for _ in range(iterations):
             log_alpha = np.zeros((count, self.states))
@@ -104,73 +97,60 @@ class _GaussianHMM:
                 self.vars[state] = (weight[:, None] * diff * diff).sum(axis=0) / total
         return self
 
-    def decode(self, matrix):
+    def probabilities(self, matrix):
         count = len(matrix)
-        log_delta = np.zeros((count, self.states))
-        back = np.zeros((count, self.states), dtype=int)
-        log_delta[0] = np.log(self.start + 1e-12) + self._emit(matrix[0])
-        log_trans = np.log(self.trans + 1e-12)
+        log_alpha = np.zeros((count, self.states))
+        log_alpha[0] = np.log(self.start + 1e-12) + self._emit(matrix[0])
         for t in range(1, count):
-            emit = self._emit(matrix[t])
             for state in range(self.states):
-                scores = log_delta[t - 1] + log_trans[:, state]
-                back[t, state] = int(np.argmax(scores))
-                log_delta[t, state] = scores[back[t, state]] + emit[state]
-        path = np.zeros(count, dtype=int)
-        path[-1] = int(np.argmax(log_delta[-1]))
-        for t in range(count - 2, -1, -1):
-            path[t] = back[t + 1, path[t + 1]]
-        return path
+                log_alpha[t, state] = self._emit(matrix[t])[state] + np.logaddexp.reduce(
+                    log_alpha[t - 1] + np.log(self.trans[:, state] + 1e-12)
+                )
+        last = log_alpha[-1]
+        last -= np.logaddexp.reduce(last)
+        return np.exp(last)
 
 
-def _label_states(model):
-    """Name states by the volatility feature, which is column 1."""
+def _label(model):
     order = np.argsort(model.means[:, 1])
-    names = {}
-    for rank, state in enumerate(order):
-        names[int(state)] = STATES[rank]
-    return names
+    return {int(state): STATES[rank] for rank, state in enumerate(order)}
 
 
-def fit_and_decode(closes, highs, lows, train_end=None):
-    """Fit on the past, decode the whole series. Returns the named path."""
-    matrix = _features(closes, highs, lows)
-    if matrix is None:
-        return None
-    scaled, _, _ = _normalise(matrix)
-    cut = train_end if train_end and train_end < len(scaled) else len(scaled)
-    model = _GaussianHMM().fit(scaled[:cut])
-    names = _label_states(model)
-    path = _decode_named(model, scaled, names)
-    return {
-        "state": path[-1],
-        "path": path,
-        "names": names,
-        "vol_means": {names[i]: round(float(model.means[i, 1]), 3) for i in range(3)},
-    }
-
-
-def _decode_named(model, scaled, names):
-    return [names[int(state)] for state in model.decode(scaled)]
-
-
-def walk_forward(closes, highs, lows, folds=3):
-    """Train on the past, score the next slice. Returns per-window state mix."""
-    matrix = _features(closes, highs, lows)
-    if matrix is None or len(matrix) < 90:
-        return []
-    scaled, _, _ = _normalise(matrix)
-    count = len(scaled)
-    test_size = max(20, count // (folds + 2))
-    rows = []
-    for fold in range(folds):
-        test_end = count - (folds - fold - 1) * test_size
-        test_start = test_end - test_size
-        if test_start < 40:
+def fit_multi(series: dict) -> dict:
+    """
+    series: {ticker: {"closes": [...], "highs": [...], "lows": [...]}}
+    Returns the average state probability across assets that had enough bars.
+    """
+    probs = []
+    used = []
+    for ticker, bars in series.items():
+        matrix = _features(bars.get("closes") or [], bars.get("highs") or [], bars.get("lows") or [])
+        if matrix is None or len(matrix) < 60:
             continue
-        model = _GaussianHMM().fit(scaled[:test_start])
-        names = _label_states(model)
-        path = _decode_named(model, scaled[test_start:test_end], names)
-        mix = {name: round(path.count(name) / len(path), 3) for name in STATES}
-        rows.append({"fold": fold + 1, "n": len(path), "mix": mix, "last": path[-1]})
-    return rows
+        scaled = _normalise(matrix)
+        model = _GaussianHMM().fit(scaled)
+        names = _label(model)
+        raw = model.probabilities(scaled)
+        named = {names[i]: float(raw[i]) for i in range(3)}
+        probs.append(named)
+        used.append(ticker)
+    if not probs:
+        return {"probabilities": None, "assets": [], "multiplier": 1.0, "reason": "no data"}
+    avg = {state: round(sum(p.get(state, 0) for p in probs) / len(probs), 3) for state in STATES}
+    high = avg.get("high_vol", 0)
+    trend = avg.get("trend", 0)
+    if high > 0.6:
+        mult = 0.7
+        reason = f"alta vol {high:.0%} → 0.7x"
+    elif trend > 0.7:
+        mult = 1.1
+        reason = f"trend {trend:.0%} → 1.1x"
+    else:
+        mult = 1.0
+        reason = "neutro → 1.0x"
+    return {
+        "probabilities": avg,
+        "assets": used,
+        "multiplier": mult,
+        "reason": reason,
+    }
