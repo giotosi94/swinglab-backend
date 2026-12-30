@@ -550,3 +550,21 @@ async def prune_duplicate_versions():
     if hasattr(trend_predictor, "prune_duplicates"):
         trend = await trend_predictor.prune_duplicates()
     return {"xgboost": xgb, "trend": trend}
+
+
+@router.post("/regime-hmm")
+async def regime_hmm_status():
+    """Fit the three-state HMM on SPY and report the current gate."""
+    from app.db.mongodb import get_db
+    from app.ml.regime_hmm import fit_and_decode, walk_forward
+    db = get_db()
+    doc = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -420}})
+    bars = (doc or {}).get("bars") or []
+    if len(bars) < 60:
+        return {"error": "poche barre SPY"}
+    closes = [b.get("c") for b in bars]
+    highs = [b.get("h") for b in bars]
+    lows = [b.get("l") for b in bars]
+    fitted = fit_and_decode(closes, highs, lows)
+    folds = walk_forward(closes, highs, lows)
+    return {"current": fitted["state"] if fitted else None, "vol_means": (fitted or {}).get("vol_means"), "folds": folds}

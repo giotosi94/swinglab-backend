@@ -1116,6 +1116,32 @@ class MacroAnalyst(BaseAgent):
     # ANALYZE
     # ==========================================================
 
+
+    async def _hmm_gate(self, db) -> dict:
+        """Three-state HMM on SPY. A gate, not a direction."""
+        try:
+            from app.ml.regime_hmm import fit_and_decode
+            doc = await db.stock_bars.find_one({"ticker": "SPY"}, {"bars": {"$slice": -420}})
+            bars = (doc or {}).get("bars") or []
+            if len(bars) < 60:
+                return {"state": None, "reason": "poche barre"}
+            closes = [b.get("c") for b in bars]
+            highs = [b.get("h") for b in bars]
+            lows = [b.get("l") for b in bars]
+            result = fit_and_decode(closes, highs, lows)
+            if not result:
+                return {"state": None, "reason": "fit fallito"}
+            state = result["state"]
+            gate = "aperto" if state == "trend" else "chiuso"
+            return {
+                "state": state,
+                "gate": gate,
+                "vol_means": result["vol_means"],
+                "note": "Il gate è aperto solo in trend. Range e alta volatilità lo chiudono.",
+            }
+        except Exception as exc:
+            return {"state": None, "reason": str(exc)}
+
     async def analyze(self, context: dict = None) -> dict:
         db = get_db()
         params = await self.get_params()
@@ -1602,6 +1628,8 @@ class MacroAnalyst(BaseAgent):
         # ============================================
         # 12. MARKET CONTEXT
         # ============================================
+        hmm_gate = await self._hmm_gate(db)
+
         market_context = {
             "market_regime": market_regime,
             "regime_detail": regime_detail,
@@ -1612,6 +1640,7 @@ class MacroAnalyst(BaseAgent):
             "regime_pending": pending_regime,
             "regime_pending_count": pending_count,
             "exposure_multiplier": round(exposure_multiplier, 2),
+            "hmm_gate": hmm_gate,
             "futures_tape": futures_tape,
             "volatility_regime": volatility_regime,
             "rotation_signal": rotation_signal,
