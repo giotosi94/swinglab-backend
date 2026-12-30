@@ -1,7 +1,7 @@
 """
 Multi-asset three-state Gaussian HMM.
 
-Fits on SPY, QQQ, IWM, TLT, GLD. States named by volatility.
+Fits on equities, bonds, gold, credit, dollar, oil, vol. States named by volatility.
 Returns the latest state probability vector, not a hard gate.
 Used as a soft size multiplier in the risk manager.
 """
@@ -12,7 +12,7 @@ import numpy as np
 
 
 STATES = ("range", "trend", "high_vol")
-ASSETS = ("SPY", "QQQ", "IWM", "TLT", "GLD")
+ASSETS = ("SPY", "QQQ", "IWM", "TLT", "GLD", "HYG", "UUP", "USO", "VXX")
 
 
 def _features(closes, highs, lows):
