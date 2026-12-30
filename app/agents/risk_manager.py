@@ -303,8 +303,11 @@ class RiskManager(BaseAgent):
                     notional_usd = round(room, 2)
 
             used = sum(float(t.get("notional_usd") or 0) for t in approved_trades)
-            if cash - used - notional_usd < 0:
-                rejected_trades.append({**c, "reason": "Insufficient cash"}); continue
+            remaining = max(0.0, available_buying_power - used)
+            if notional_usd > remaining:
+                if remaining < min_notional:
+                    rejected_trades.append({**c, "reason": "Insufficient cash"}); continue
+                notional_usd = round(remaining, 2)
 
             if channel == "SHORT":
                 short_max_pct = float(params.get("short_max_pct", 5.0))
