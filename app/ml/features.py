@@ -27,7 +27,47 @@ FEATURE_NAMES = [
     "rsi_volume_interaction",
     "trend_strength",
     "value_proximity",
+    # Volume structure. Shift counts only if it leaves the previous value area.
+    "in_value_area",
+    "poc_shift_significant",
+    "acceptance_state",
 ]
+
+
+
+def volume_structure_features(bars):
+    """Shift is real only when the 20-session POC leaves the master value area."""
+    import numpy as np
+    from app.services.chart_print import _profile, _num
+    window = (bars or [])[-160:]
+    if len(window) < 30:
+        return {"in_value_area": 0, "poc_shift_significant": 0, "acceptance_state": 0}
+    lows = np.array([_num(bar, "low", "l") for bar in window])
+    highs = np.array([_num(bar, "high", "h") for bar in window])
+    closes = np.array([_num(bar, "close", "c") for bar in window])
+    volumes = np.array([_num(bar, "volume", "v") or 1 for bar in window])
+    maestro = _profile(lows, highs, volumes, bins=48)
+    recente = _profile(lows[-20:], highs[-20:], volumes[-20:], bins=24)
+    price = float(closes[-1])
+    if not maestro or not maestro.get("poc"):
+        return {"in_value_area": 0, "poc_shift_significant": 0, "acceptance_state": 0}
+    vah, val, poc = maestro["vah"], maestro["val"], maestro["poc"]
+    in_value = 1 if val <= price <= vah else 0
+    recent_poc = recente["poc"] if recente else None
+    shift = 0
+    if recent_poc and recent_poc > vah:
+        shift = 1
+    elif recent_poc and recent_poc < val:
+        shift = -1
+    if price > vah:
+        state = 2
+    elif price < val:
+        state = -1
+    elif price >= poc:
+        state = 1
+    else:
+        state = 0
+    return {"in_value_area": in_value, "poc_shift_significant": shift, "acceptance_state": state}
 
 
 def get_feature_names():
@@ -118,6 +158,9 @@ def extract_features_from_asset(asset, market_context=None):
         "rsi_volume_interaction": rsi_volume_interaction,
         "trend_strength": trend_strength,
         "value_proximity": value_proximity,
+        "in_value_area": int(asset.get("in_value_area") or 0),
+        "poc_shift_significant": int(asset.get("poc_shift_significant") or 0),
+        "acceptance_state": int(asset.get("acceptance_state") or 0),
     }
     return features
 

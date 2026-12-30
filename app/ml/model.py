@@ -21,6 +21,7 @@ from app.ml.features import (
     extract_features_from_trade,
     features_to_array,
     get_feature_names,
+    volume_structure_features,
 )
 
 # Graceful XGBoost import
@@ -40,6 +41,15 @@ try:
 except ImportError:
     HAS_SKLEARN = False
     print("Warning: scikit-learn not installed. ML features disabled.")
+
+
+
+def _fit_width(values, model):
+    """Old production models were trained on fewer features. Do not break them."""
+    width = getattr(model, "n_features_in_", None)
+    if width and len(values) > width:
+        return values[:width]
+    return values
 
 
 class SwingLabModel:
@@ -414,7 +424,7 @@ class SwingLabModel:
                 return {"ml_score": None, "status": "not_trained"}
         try:
             features = extract_features_from_asset(asset, market_context)
-            arr = np.array([features_to_array(features)])
+            arr = np.array([_fit_width(features_to_array(features), self.model)])
             prob = self.model.predict_proba(arr)[0]
             win_prob = float(prob[1]) if len(prob) > 1 else float(prob[0])
             return {
@@ -434,11 +444,16 @@ class SwingLabModel:
                 return {}
         results = {}
         try:
+            db = get_db()
             feature_arrays = []
             tickers = []
             for asset in assets:
+                ticker = asset.get("ticker")
+                if ticker and "poc_shift_significant" not in asset:
+                    doc = await db.stock_bars.find_one({"ticker": ticker}, {"bars": {"$slice": -160}})
+                    asset.update(volume_structure_features((doc or {}).get("bars") or []))
                 features = extract_features_from_asset(asset, market_context)
-                feature_arrays.append(features_to_array(features))
+                feature_arrays.append(_fit_width(features_to_array(features), self.model))
                 tickers.append(asset.get("ticker", "?"))
             if not feature_arrays:
                 return {}
