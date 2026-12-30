@@ -166,7 +166,7 @@ class AlphaStrategist(BaseAgent):
             "min_rsi_entry": 25,
             "min_price": 2.0,
             "max_relative_volume": 3.0,
-            "max_per_sector": 2,
+            "max_per_sector": 999,
             # Setup preferences
             "best_setups": ["pullback_to_poc", "ema_bounce", "breakout",
                             "oversold_reversal"],
@@ -212,16 +212,16 @@ class AlphaStrategist(BaseAgent):
             "weak_sector_penalty_enabled": False,
             "max_live_enabled": True,
             "short_enabled": True,
-            "short_slots": 4,
+            "short_slots": 999,
             "short_max_notional": 5000,
             "short_min_rsi": 55,
-            "max_live_slots": 8,
+            "max_live_slots": 999,
             "max_stop_cap_pct": 8.0,
             "max_target_atr_mult": 4.0,
             "trend_live_enabled": False,
-            "trend_live_slots": 8,
+            "trend_live_slots": 999,
             "leadership_live_enabled": True,
-            "leadership_live_slots": 8,
+            "leadership_live_slots": 999,
             "trend_max_from_high_pct": 10.0,
             "trend_max_rsi": 80.0,
             "trend_rs_lookback": 126,  # se ML dice WIN score <30% + in perdita → sell
@@ -1393,10 +1393,10 @@ class AlphaStrategist(BaseAgent):
 
     async def _raise_slot_caps(self, params: dict) -> dict:
         floors = {
-            "max_live_slots": 8,
-            "trend_live_slots": 8,
-            "short_slots": 4,
-            "leadership_live_slots": 8,
+            "max_live_slots": 999,
+            "trend_live_slots": 999,
+            "short_slots": 999,
+            "leadership_live_slots": 999,
         }
         changed = False
         for key, floor in floors.items():

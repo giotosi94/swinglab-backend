@@ -14,8 +14,8 @@ class RiskManager(BaseAgent):
         return {
             "risk_pct_per_trade": 2.0,
             "max_position_pct": 20.0,
-            "max_positions": 18,
-            "max_per_sector": 2,
+            "max_positions": 999,
+            "max_per_sector": 999,
             "position_sizing_mode": "notional",
             "position_size_pct": 20.0,
             "fractionable_only": True,
@@ -38,14 +38,14 @@ class RiskManager(BaseAgent):
             "kelly_min_trades": 20,
             "kelly_fractional_factor": 0.25,
             "max_live_enabled": True,
-            "max_live_slots": 8,
+            "max_live_slots": 999,
             "max_min_risk_reward": 1.0,
             "trend_live_enabled": False,
-            "trend_live_slots": 8,
+            "trend_live_slots": 999,
             "trend_min_risk_reward": 0.0,
             "max_metals_pct": 10.0,
             "short_enabled": True,
-            "short_slots": 4,
+            "short_slots": 999,
             "short_max_pct": 5.0,
             "metals_enabled": True,
         }
@@ -151,10 +151,10 @@ class RiskManager(BaseAgent):
     async def _raise_slot_caps(self, params: dict) -> dict:
         """Lift the old live caps. A saved param beats the code default, so this is the raise."""
         floors = {
-            "max_positions": 18,
-            "max_live_slots": 8,
-            "trend_live_slots": 8,
-            "short_slots": 4,
+            "max_positions": 999,
+            "max_live_slots": 999,
+            "trend_live_slots": 999,
+            "short_slots": 999,
         }
         changed = False
         for key, floor in floors.items():
